@@ -6,8 +6,10 @@ import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -28,11 +30,16 @@ class YouTubeOEmbedClient(
     private val moshi: Moshi
 ) {
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .followRedirects(true)
         .build()
 
     private val adapter = moshi.adapter(YouTubeOEmbedResponse::class.java)
+    private val jsonMediaType = "application/json; charset=UTF-8".toMediaType()
+
+    private val desktopUserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     suspend fun fetchMetadata(videoId: String): ResolvedVideoMeta = withContext(Dispatchers.IO) {
         val fallback = ResolvedVideoMeta(
@@ -60,25 +67,79 @@ class YouTubeOEmbedClient(
         }
     }
 
-    suspend fun searchVideos(query: String, limit: Int = 15): List<VideoItem> = withContext(Dispatchers.IO) {
+    suspend fun searchVideos(query: String, limit: Int = 20): List<VideoItem> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext emptyList()
-        try {
-            val encoded = URLEncoder.encode(trimmed, "UTF-8")
-            val url = "https://www.youtube.com/results?search_query=$encoded&hl=vi&gl=VN"
-            val request = Request.Builder()
-                .url(url)
-                .header(
-                    "User-Agent",
-                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
+
+        // Primary: YouTube InnerTube JSON API (fast, pure JSON, works for all Vietnamese queries)
+        val innerTubeResults = searchViaInnerTube(trimmed, limit)
+        if (innerTubeResults.isNotEmpty()) return@withContext innerTubeResults
+
+        // Fallback: Desktop HTML ytInitialData parser with consent bypass cookie
+        searchViaDesktopHtml(trimmed, limit)
+    }
+
+    private fun searchViaInnerTube(query: String, limit: Int): List<VideoItem> {
+        return try {
+            val payload = JSONObject().apply {
+                put(
+                    "context",
+                    JSONObject().apply {
+                        put(
+                            "client",
+                            JSONObject().apply {
+                                put("clientName", "WEB")
+                                put("clientVersion", "2.20250201.00.00")
+                                put("hl", "vi")
+                                put("gl", "VN")
+                                put("utcOffsetMinutes", 420)
+                            }
+                        )
+                    }
                 )
+                put("query", query)
+            }
+
+            val request = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .header("User-Agent", desktopUserAgent)
+                .header("Origin", "https://www.youtube.com")
+                .header("Referer", "https://www.youtube.com/")
                 .header("Accept-Language", "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7")
+                .header("X-YouTube-Client-Name", "1")
+                .header("X-YouTube-Client-Version", "2.20250201.00.00")
                 .build()
 
             httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext emptyList()
-                val html = response.body?.string() ?: return@withContext emptyList()
-                val jsonText = extractYtInitialDataJson(html) ?: return@withContext emptyList()
+                if (!response.isSuccessful) return emptyList()
+                val body = response.body?.string() ?: return emptyList()
+                val root = JSONObject(body)
+                val results = ArrayList<VideoItem>()
+                val seenIds = HashSet<String>()
+                collectVideoRenderers(root, results, seenIds, limit)
+                results
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun searchViaDesktopHtml(query: String, limit: Int): List<VideoItem> {
+        return try {
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            val url = "https://www.youtube.com/results?search_query=$encoded&hl=vi&gl=VN"
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", desktopUserAgent)
+                .header("Accept-Language", "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7")
+                .header("Cookie", "CONSENT=YES+cb.20230531-04-p0.en+FX+908; SOCS=CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg")
+                .build()
+
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return emptyList()
+                val html = response.body?.string() ?: return emptyList()
+                val jsonText = extractYtInitialDataJson(html) ?: return emptyList()
                 val root = JSONObject(jsonText)
                 val results = ArrayList<VideoItem>()
                 val seenIds = HashSet<String>()
@@ -100,7 +161,7 @@ class YouTubeOEmbedClient(
             val startIdx = html.indexOf(marker)
             if (startIdx < 0) continue
             val jsonStart = html.indexOf('{', startIdx + marker.length)
-            if (jsonStart < 0) continue
+            if (jsonStart < 0 || jsonStart - (startIdx + marker.length) > 12) continue
 
             var depth = 0
             var inString = false
@@ -144,6 +205,7 @@ class YouTubeOEmbedClient(
             is JSONObject -> {
                 val renderer = node.optJSONObject("videoRenderer")
                     ?: node.optJSONObject("videoWithContextRenderer")
+                    ?: node.optJSONObject("compactVideoRenderer")
                 if (renderer != null) {
                     val id = renderer.optString("videoId", "")
                     if (id.length == 11 && seenIds.add(id)) {
@@ -154,11 +216,13 @@ class YouTubeOEmbedClient(
                             ?: extractRunsText(renderer.optJSONObject("shortBylineText"))
                             ?: extractRunsText(renderer.optJSONObject("longBylineText"))
                             ?: "YouTube"
+                        val duration = extractRunsText(renderer.optJSONObject("lengthText"))
+                        val displayAuthor = if (!duration.isNullOrBlank()) "$author • $duration" else author
                         out.add(
                             VideoItem(
                                 id = id,
                                 title = title,
-                                author = author,
+                                author = displayAuthor,
                                 thumbnail = "https://i.ytimg.com/vi/$id/hqdefault.jpg",
                                 addedAt = System.currentTimeMillis() - out.size * 10L
                             )

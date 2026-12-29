@@ -101,6 +101,7 @@ import com.example.ui.components.PlaybackToolsBottomSheet
 import com.example.ui.components.SettingsDialog
 import com.example.ui.components.YouTubeFeedSection
 import com.example.ui.components.YouTubeWatchSection
+import com.example.ui.player.InAppYouTubeSearchWebView
 import com.example.ui.theme.AmberTimer
 import com.example.ui.theme.LocalMyTubePalette
 import com.example.ui.theme.MyTubeTheme
@@ -108,7 +109,6 @@ import com.example.ui.theme.RoseSoft
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -318,9 +318,10 @@ fun MyTubeApp(
                                         viewModel.playFromSearch(video)
                                         searchExpanded = false
                                     },
-                                    onOpenExternalSearch = {
-                                        val encoded = URLEncoder.encode(state.activeSearchQuery ?: "", "UTF-8")
-                                        openExternalUrl("https://www.youtube.com/results?search_query=$encoded")
+                                    onSelectVideoId = { videoId ->
+                                        viewModel.clearSearchResults()
+                                        viewModel.addYouTubeUrl(videoId)
+                                        searchExpanded = false
                                     },
                                     onClose = {
                                         viewModel.clearSearchResults()
@@ -763,22 +764,22 @@ private fun SearchResultsPanel(
     isSearching: Boolean,
     results: List<VideoItem>,
     onSelectVideo: (VideoItem) -> Unit,
-    onOpenExternalSearch: () -> Unit,
+    onSelectVideoId: (String) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalMyTubePalette.current
+    var useWebYouTubeSearch by remember(query) { mutableStateOf(false) }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
             .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -791,6 +792,16 @@ private fun SearchResultsPanel(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            TextButton(
+                onClick = { useWebYouTubeSearch = !useWebYouTubeSearch },
+                modifier = Modifier.testTag("toggle_web_search_button")
+            ) {
+                Text(
+                    text = if (useWebYouTubeSearch) "Danh sách gọn" else "Web YouTube",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.accentText
+                )
+            }
             IconButton(
                 onClick = onClose,
                 modifier = Modifier.testTag("close_search_results_button")
@@ -803,76 +814,74 @@ private fun SearchResultsPanel(
             }
         }
 
-        if (isSearching) {
+        if (isSearching && !useWebYouTubeSearch) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 40.dp),
+                    .weight(1f),
                 contentAlignment = Alignment.Center
             ) {
                 CircularProgressIndicator(color = palette.accentBg)
             }
-        } else if (results.isEmpty()) {
+        } else if (useWebYouTubeSearch || results.isEmpty()) {
+            // Directly load m.youtube.com/results inside MyTube's own WebView (NEVER launches Chrome!)
+            InAppYouTubeSearchWebView(
+                query = query,
+                onSelectVideoId = onSelectVideoId,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
+        } else {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Không tải được kết quả tìm kiếm trực tiếp.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.textMuted
-                )
-                TextButton(onClick = onOpenExternalSearch) {
-                    Text(
-                        text = "Mở tìm kiếm trên YouTube",
-                        color = palette.accentText
-                    )
-                }
-            }
-        } else {
-            results.forEach { item ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onSelectVideo(item) }
-                        .padding(vertical = 6.dp)
-                        .testTag("search_result_${item.id}"),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    AsyncImage(
-                        model = item.thumbnail,
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
+                results.forEach { item ->
+                    Row(
                         modifier = Modifier
-                            .width(136.dp)
-                            .height(76.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.Black)
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectVideo(item) }
+                            .padding(vertical = 6.dp)
+                            .testTag("search_result_${item.id}"),
+                        verticalAlignment = Alignment.Top
                     ) {
-                        Text(
-                            text = item.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.textPrimary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                        AsyncImage(
+                            model = item.thumbnail,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .width(136.dp)
+                                .height(76.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.Black)
                         )
-                        Text(
-                            text = item.author,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = palette.textMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = item.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = item.author,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

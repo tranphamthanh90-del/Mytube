@@ -236,7 +236,7 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             if (results.isEmpty()) {
-                notify("Không tìm thấy video phù hợp. Hãy thử từ khóa khác.")
+                notify("Đang mở tìm kiếm trực tiếp trên YouTube...")
             }
         }
     }
