@@ -74,6 +74,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -81,10 +83,16 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.layout.ContentScale
 import com.example.R
 import com.example.data.model.ActiveTab
 import com.example.data.model.LocalTrack
 import com.example.data.model.PlaybackMode
+import com.example.data.model.VideoItem
 import com.example.data.model.extractYouTubeId
 import com.example.ui.components.AmoledDimOverlay
 import com.example.ui.components.MyTubeAtmosphereBackground
@@ -127,12 +135,17 @@ fun MyTubeApp(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
 
     var searchExpanded by remember { mutableStateOf(false) }
     var showToolsSheet by remember { mutableStateOf(false) }
 
-    BackHandler(enabled = searchExpanded) {
+    BackHandler(enabled = searchExpanded || state.activeSearchQuery != null) {
+        if (state.activeSearchQuery != null) {
+            viewModel.clearSearchResults()
+        }
         searchExpanded = false
     }
 
@@ -213,14 +226,15 @@ fun MyTubeApp(
 
     val handleSmartQuerySubmit: () -> Unit = {
         val raw = state.urlInput.trim()
+        focusManager.clearFocus()
+        keyboardController?.hide()
         if (raw.isNotEmpty()) {
             val ytId = extractYouTubeId(raw)
             if (ytId != null) {
                 viewModel.addYouTubeUrl(raw)
                 searchExpanded = false
             } else {
-                val encoded = URLEncoder.encode(raw, "UTF-8")
-                openExternalUrl("https://www.youtube.com/results?search_query=$encoded")
+                viewModel.searchYouTube(raw)
             }
         }
     }
@@ -279,16 +293,42 @@ fun MyTubeApp(
                             YouTubeTopBar(
                                 searchExpanded = searchExpanded,
                                 query = state.urlInput,
-                                isAddingUrl = state.isAddingUrl,
+                                isAddingUrl = state.isAddingUrl || state.isSearching,
                                 sleepSeconds = state.sleepSeconds,
                                 onQueryChange = viewModel::updateUrlInput,
-                                onToggleSearch = { searchExpanded = !searchExpanded },
+                                onToggleSearch = {
+                                    if (searchExpanded) {
+                                        viewModel.clearSearchResults()
+                                        focusManager.clearFocus()
+                                        keyboardController?.hide()
+                                    }
+                                    searchExpanded = !searchExpanded
+                                },
                                 onSubmitQuery = handleSmartQuerySubmit,
                                 onOpenDimMode = { viewModel.setAudioDimMode(true) },
                                 onOpenSettings = { viewModel.setShowSettings(true) }
                             )
 
-                            if (isWide) {
+                            if (state.activeSearchQuery != null) {
+                                SearchResultsPanel(
+                                    query = state.activeSearchQuery ?: "",
+                                    isSearching = state.isSearching,
+                                    results = state.searchResults,
+                                    onSelectVideo = { video ->
+                                        viewModel.playFromSearch(video)
+                                        searchExpanded = false
+                                    },
+                                    onOpenExternalSearch = {
+                                        val encoded = URLEncoder.encode(state.activeSearchQuery ?: "", "UTF-8")
+                                        openExternalUrl("https://www.youtube.com/results?search_query=$encoded")
+                                    },
+                                    onClose = {
+                                        viewModel.clearSearchResults()
+                                        searchExpanded = false
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else if (isWide) {
                                 Row(
                                     modifier = Modifier
                                         .weight(1f)
@@ -715,4 +755,127 @@ private fun resolveDisplayName(context: Context, uri: Uri): String {
     } catch (_: Exception) {
     }
     return uri.lastPathSegment?.substringAfterLast('/') ?: "Tệp ngoại tuyến"
+}
+
+@Composable
+private fun SearchResultsPanel(
+    query: String,
+    isSearching: Boolean,
+    results: List<VideoItem>,
+    onSelectVideo: (VideoItem) -> Unit,
+    onOpenExternalSearch: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalMyTubePalette.current
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Kết quả: \"$query\"",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.testTag("close_search_results_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = stringResource(R.string.cd_close),
+                    tint = palette.textPrimary
+                )
+            }
+        }
+
+        if (isSearching) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 40.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = palette.accentBg)
+            }
+        } else if (results.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Không tải được kết quả tìm kiếm trực tiếp.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textMuted
+                )
+                TextButton(onClick = onOpenExternalSearch) {
+                    Text(
+                        text = "Mở tìm kiếm trên YouTube",
+                        color = palette.accentText
+                    )
+                }
+            }
+        } else {
+            results.forEach { item ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelectVideo(item) }
+                        .padding(vertical = 6.dp)
+                        .testTag("search_result_${item.id}"),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    AsyncImage(
+                        model = item.thumbnail,
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(136.dp)
+                            .height(76.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.Black)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = item.author,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

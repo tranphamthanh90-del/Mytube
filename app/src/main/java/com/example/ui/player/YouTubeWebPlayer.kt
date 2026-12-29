@@ -5,8 +5,10 @@ import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -19,10 +21,12 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.BuildConfig
 import com.example.data.model.QualityId
 import java.lang.ref.WeakReference
 
 private val SAFE_VIDEO_ID = Regex("^[a-zA-Z0-9_-]{11}$")
+private const val EMBED_ORIGIN = "https://${BuildConfig.APPLICATION_ID}"
 
 class YouTubePlayerController {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -192,6 +196,13 @@ fun YouTubeWebPlayer(
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                     setBackgroundColor(Color.BLACK)
+
+                    val webView = this
+                    CookieManager.getInstance().apply {
+                        setAcceptCookie(true)
+                        setAcceptThirdPartyCookies(webView, true)
+                    }
+
                     settings.apply {
                         javaScriptEnabled = true
                         domStorageEnabled = true
@@ -201,9 +212,25 @@ fun YouTubeWebPlayer(
                         loadWithOverviewMode = true
                         mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         cacheMode = WebSettings.LOAD_DEFAULT
+                        // Strip WebView "; wv" token so YouTube treats it as a standard mobile browser
+                        userAgentString = userAgentString.replace("; wv", "")
                     }
                     webChromeClient = WebChromeClient()
-                    webViewClient = WebViewClient()
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: WebResourceRequest?
+                        ): Boolean {
+                            val host = request?.url?.host?.lowercase() ?: return false
+                            val allowed = host.endsWith("youtube.com") ||
+                                host.endsWith("youtube-nocookie.com") ||
+                                host.endsWith("googlevideo.com") ||
+                                host.endsWith("ytimg.com") ||
+                                host.endsWith("google.com") ||
+                                host == BuildConfig.APPLICATION_ID
+                            return !allowed
+                        }
+                    }
 
                     val bridge = YouTubeJsBridge(
                         mainHandler = mainHandler,
@@ -238,10 +265,12 @@ fun YouTubeWebPlayer(
 
                     val html = buildYouTubeIframeHtml(
                         hostUrl = hostUrl,
+                        appOrigin = EMBED_ORIGIN,
                         initialVideoId = safeInitialId,
                         initialQuality = quality.key
                     )
-                    loadDataWithBaseURL(hostUrl, html, "text/html", "utf-8", null)
+                    // Use app-owned HTTPS origin as baseUrl so YouTube receives a valid Referer header (fixes Error 153)
+                    loadDataWithBaseURL(EMBED_ORIGIN, html, "text/html", "utf-8", null)
                 }
             }
         )
@@ -250,13 +279,18 @@ fun YouTubeWebPlayer(
 
 private fun buildYouTubeIframeHtml(
     hostUrl: String,
+    appOrigin: String,
     initialVideoId: String,
     initialQuality: String
-): String = """
+): String {
+    val iframeSrc =
+        "$hostUrl/embed/$initialVideoId?enablejsapi=1&playsinline=1&rel=0&modestbranding=1&autoplay=1&fs=1&origin=$appOrigin&widget_referrer=$appOrigin"
+    return """
 <!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <style>
     html, body {
@@ -273,11 +307,18 @@ private fun buildYouTubeIframeHtml(
       left: 0;
       width: 100%;
       height: 100%;
+      border: 0;
     }
   </style>
 </head>
 <body>
-  <div id="player"></div>
+  <iframe
+    id="player"
+    src="$iframeSrc"
+    referrerpolicy="strict-origin-when-cross-origin"
+    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+    allowfullscreen
+  ></iframe>
   <script>
     var player = null;
     var playerReady = false;
@@ -292,19 +333,6 @@ private fun buildYouTubeIframeHtml(
 
     function onYouTubeIframeAPIReady() {
       player = new YT.Player('player', {
-        host: '$hostUrl',
-        width: '100%',
-        height: '100%',
-        videoId: '$initialVideoId',
-        playerVars: {
-          autoplay: 1,
-          playsinline: 1,
-          rel: 0,
-          modestbranding: 1,
-          enablejsapi: 1,
-          fs: 1,
-          origin: '$hostUrl'
-        },
         events: {
           onReady: function(e) {
             playerReady = true;
@@ -351,6 +379,10 @@ private fun buildYouTubeIframeHtml(
         } catch (err) {}
       } else {
         pendingVideo = videoId;
+        var iframe = document.getElementById('player');
+        if (iframe) {
+          iframe.src = '$hostUrl/embed/' + videoId + '?enablejsapi=1&playsinline=1&rel=0&modestbranding=1&autoplay=1&fs=1&origin=$appOrigin&widget_referrer=$appOrigin';
+        }
       }
     };
 
@@ -397,3 +429,4 @@ private fun buildYouTubeIframeHtml(
 </body>
 </html>
 """.trimIndent()
+}

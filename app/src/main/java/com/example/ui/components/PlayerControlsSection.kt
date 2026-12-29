@@ -224,16 +224,18 @@ fun YouTubeWatchSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = formatTime(state.currentTime),
+                    text = if (state.isLiveStream) "LIVE" else formatTime(state.currentTime),
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = JetBrainsMonoFontFamily
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = if (state.isLiveStream) FontWeight.Bold else FontWeight.Normal
                     ),
-                    color = palette.textMuted
+                    color = if (state.isLiveStream) RoseBright else palette.textMuted
                 )
                 val maxDur = state.duration.coerceAtLeast(1.0).toFloat()
                 Slider(
-                    value = state.currentTime.toFloat().coerceIn(0f, maxDur),
-                    onValueChange = { onSeek(it.toDouble()) },
+                    value = if (state.isLiveStream) maxDur else state.currentTime.toFloat().coerceIn(0f, maxDur),
+                    onValueChange = { if (!state.isLiveStream) onSeek(it.toDouble()) },
+                    enabled = !state.isLiveStream,
                     valueRange = 0f..maxDur,
                     colors = SliderDefaults.colors(
                         thumbColor = palette.accentBg,
@@ -246,7 +248,7 @@ fun YouTubeWatchSection(
                         .testTag("playback_seek_slider")
                 )
                 Text(
-                    text = formatTime(state.duration),
+                    text = if (state.isLiveStream) "Trực tiếp" else formatTime(state.duration),
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = JetBrainsMonoFontFamily
                     ),

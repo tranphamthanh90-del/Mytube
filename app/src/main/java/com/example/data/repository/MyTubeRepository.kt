@@ -68,6 +68,15 @@ class MyTubeRepository(
         return item
     }
 
+    suspend fun searchVideos(query: String): List<VideoItem> =
+        oEmbedClient.searchVideos(query)
+
+    suspend fun addVideoToQueue(video: VideoItem): VideoItem {
+        val stamped = video.copy(addedAt = System.currentTimeMillis())
+        dao.upsertQueue(stamped.toQueueEntity())
+        return stamped
+    }
+
     suspend fun removeFromQueue(videoId: String) = dao.deleteFromQueue(videoId)
 
     suspend fun toggleFavorite(video: VideoItem, currentlyFavorite: Boolean) {

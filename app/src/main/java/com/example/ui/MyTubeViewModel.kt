@@ -42,6 +42,7 @@ data class MyTubeUiState(
     val currentVideo: VideoItem = DefaultCatalog.initialVideos().first(),
     val currentLocal: LocalTrack? = null,
     val isPlaying: Boolean = false,
+    val isLiveStream: Boolean = false,
     val currentTime: Double = 0.0,
     val duration: Double = 0.0,
     val volume: Int = 90,
@@ -53,6 +54,9 @@ data class MyTubeUiState(
     val urlInput: String = "",
     val searchKeyword: String = "",
     val isAddingUrl: Boolean = false,
+    val isSearching: Boolean = false,
+    val activeSearchQuery: String? = null,
+    val searchResults: List<VideoItem> = emptyList(),
     val activeTab: ActiveTab = ActiveTab.QUEUE,
     val showSettings: Boolean = false,
     val audioDimMode: Boolean = false,
@@ -200,14 +204,64 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
                 playbackMode = PlaybackMode.YOUTUBE,
                 currentVideo = video,
                 playerError = null,
+                isLiveStream = false,
                 loopA = null,
                 loopB = null,
                 abEnabled = false,
-                currentTime = seekSeconds ?: 0.0
+                currentTime = seekSeconds ?: 0.0,
+                duration = 0.0
             )
         }
         viewModelScope.launch {
             repository.recordHistory(video)
+        }
+    }
+
+    fun searchYouTube(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isSearching = true,
+                    activeSearchQuery = trimmed,
+                    searchResults = emptyList()
+                )
+            }
+            val results = repository.searchVideos(trimmed)
+            _uiState.update {
+                it.copy(
+                    isSearching = false,
+                    searchResults = results
+                )
+            }
+            if (results.isEmpty()) {
+                notify("Không tìm thấy video phù hợp. Hãy thử từ khóa khác.")
+            }
+        }
+    }
+
+    fun playFromSearch(video: VideoItem) {
+        viewModelScope.launch {
+            val saved = repository.addVideoToQueue(video)
+            selectVideo(saved)
+            _uiState.update {
+                it.copy(
+                    activeSearchQuery = null,
+                    searchResults = emptyList(),
+                    urlInput = ""
+                )
+            }
+        }
+    }
+
+    fun clearSearchResults() {
+        _uiState.update {
+            it.copy(
+                isSearching = false,
+                activeSearchQuery = null,
+                searchResults = emptyList()
+            )
         }
     }
 
@@ -504,15 +558,20 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onPlaybackProgress(currentSec: Double, durationSec: Double) {
         val state = _uiState.value
+        val isLive = durationSec > 86400.0 || currentSec > 86400.0
+        val cleanCurrent = if (isLive || !currentSec.isFinite() || currentSec < 0) 0.0 else currentSec
+        val cleanDuration = if (isLive || !durationSec.isFinite() || durationSec <= 0) 0.0 else durationSec
+
         _uiState.update {
             it.copy(
-                currentTime = currentSec,
-                duration = if (durationSec > 0) durationSec else it.duration
+                isLiveStream = isLive,
+                currentTime = cleanCurrent,
+                duration = if (isLive) 0.0 else if (cleanDuration > 0.0) cleanDuration else it.duration
             )
         }
         val a = state.loopA
         val b = state.loopB
-        if (state.abEnabled && a != null && b != null && b > a && currentSec >= b.toDouble()) {
+        if (!isLive && state.abEnabled && a != null && b != null && b > a && cleanCurrent >= b.toDouble()) {
             seekTo(a.toDouble())
         }
     }
@@ -539,8 +598,8 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
             2 -> "Mã video YouTube không hợp lệ."
             5 -> "Lỗi trình phát HTML5 trên thiết bị."
             100 -> "Video đã bị xóa hoặc đặt ở chế độ riêng tư."
-            101, 150 -> "Chủ sở hữu video tắt quyền phát nhúng ngoài YouTube. Hãy thử đổi máy chủ nhúng trong Cài đặt hoặc mở trực tiếp."
-            else -> "Không thể phát trực tiếp video này."
+            101, 150, 153 -> "Chủ sở hữu video hạn chế phát nhúng ngoài YouTube. Hãy thử đổi máy chủ nhúng hoặc mở trực tiếp."
+            else -> "Không thể phát trực tiếp video này (mã $code)."
         }
         _uiState.update { it.copy(playerError = msg, isPlaying = false) }
         autoSkipJob?.cancel()
