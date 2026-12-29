@@ -2,6 +2,8 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,7 +12,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,8 +31,9 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
@@ -45,6 +47,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
@@ -53,11 +56,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -65,14 +76,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.model.PlaybackMode
 import com.example.data.model.RepeatMode
 import com.example.data.model.formatTime
 import com.example.ui.MyTubeUiState
-import com.example.ui.player.LocalMediaPlayerView
-import com.example.ui.player.LocalPlayerController
-import com.example.ui.player.YouTubePlayerController
-import com.example.ui.player.YouTubeWebPlayer
 import com.example.ui.theme.AmberTimer
 import com.example.ui.theme.CyanBright
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -81,20 +87,80 @@ import com.example.ui.theme.RoseBright
 import com.example.ui.theme.RoseSoft
 
 @Composable
-fun YouTubeWatchSection(
-    state: MyTubeUiState,
-    youTubeController: YouTubePlayerController,
-    localController: LocalPlayerController,
-    isWideLayout: Boolean,
-    onPlayerReady: () -> Unit,
-    onPlayingChanged: (Boolean) -> Unit,
-    onProgress: (Double, Double) -> Unit,
-    onEnded: () -> Unit,
-    onYouTubeError: (Int) -> Unit,
-    onLocalError: (String) -> Unit,
+fun YouTubePlayerErrorOverlay(
+    errorMessage: String,
+    useNoCookie: Boolean,
+    videoId: String,
     onToggleNoCookie: () -> Unit,
     onOpenOnYouTube: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.90f))
+            .padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.ErrorOutline,
+                contentDescription = null,
+                tint = AmberTimer,
+                modifier = Modifier.size(34.dp)
+            )
+            Text(
+                text = errorMessage,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xFFE4E4E7),
+                textAlign = TextAlign.Center
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val nextHostLabel = if (useNoCookie) {
+                    stringResource(R.string.host_standard)
+                } else {
+                    stringResource(R.string.host_nocookie)
+                }
+                MyTubeAccentButton(
+                    onClick = onToggleNoCookie,
+                    modifier = Modifier.testTag("switch_embed_host_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.error_switch_host, nextHostLabel),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                MyTubeOutlineButton(
+                    onClick = { onOpenOnYouTube(videoId) },
+                    modifier = Modifier.testTag("error_open_youtube_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.error_open_youtube),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun YouTubeWatchControls(
+    state: MyTubeUiState,
+    onOpenOnYouTube: (String) -> Unit,
     onToggleFavorite: () -> Unit,
+    onEnterPip: () -> Unit,
     onSeek: (Double) -> Unit,
     onToggleShuffle: () -> Unit,
     onPrevious: () -> Unit,
@@ -103,113 +169,11 @@ fun YouTubeWatchSection(
     onCycleRepeat: () -> Unit,
     onOpenToolsSheet: () -> Unit,
     onOpenNotesTab: () -> Unit,
-    onOpenLocalFiles: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalMyTubePalette.current
-    val playerShape = if (isWideLayout) RoundedCornerShape(14.dp) else RoundedCornerShape(0.dp)
 
     Column(modifier = modifier.fillMaxWidth()) {
-        // 16:9 Clean Edge-to-Edge Video Stage
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(playerShape)
-                .background(Color.Black)
-        ) {
-            if (state.playbackMode == PlaybackMode.YOUTUBE) {
-                YouTubeWebPlayer(
-                    videoId = state.currentVideo.id,
-                    useNoCookie = state.settings.useNoCookie,
-                    quality = state.settings.quality,
-                    playbackRate = state.playbackRate,
-                    volume = state.volume,
-                    isMuted = state.isMuted,
-                    controller = youTubeController,
-                    onReady = onPlayerReady,
-                    onPlayingChanged = onPlayingChanged,
-                    onEnded = onEnded,
-                    onProgress = onProgress,
-                    onError = onYouTubeError
-                )
-
-                if (state.playerError != null) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.90f))
-                            .padding(20.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.ErrorOutline,
-                                contentDescription = null,
-                                tint = AmberTimer,
-                                modifier = Modifier.size(34.dp)
-                            )
-                            Text(
-                                text = state.playerError,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color(0xFFE4E4E7),
-                                textAlign = TextAlign.Center
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                val nextHostLabel = if (state.settings.useNoCookie) {
-                                    stringResource(R.string.host_standard)
-                                } else {
-                                    stringResource(R.string.host_nocookie)
-                                }
-                                MyTubeAccentButton(
-                                    onClick = onToggleNoCookie,
-                                    modifier = Modifier.testTag("switch_embed_host_button")
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.error_switch_host, nextHostLabel),
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
-                                MyTubeOutlineButton(
-                                    onClick = { onOpenOnYouTube(state.currentVideo.id) },
-                                    modifier = Modifier.testTag("error_open_youtube_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = stringResource(R.string.error_open_youtube),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                LocalMediaPlayerView(
-                    track = state.currentLocal,
-                    isPlaying = state.isPlaying,
-                    playbackRate = state.playbackRate,
-                    volume = state.volume,
-                    isMuted = state.isMuted,
-                    controller = localController,
-                    onPlayingChanged = onPlayingChanged,
-                    onProgress = onProgress,
-                    onEnded = onEnded,
-                    onError = onLocalError
-                )
-            }
-        }
-
         // Compact Scrubber & Watch Info (YouTube style)
         Column(
             modifier = Modifier
@@ -259,11 +223,7 @@ fun YouTubeWatchSection(
             // Video Title & Author
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    text = if (state.playbackMode == PlaybackMode.YOUTUBE) {
-                        state.currentVideo.title
-                    } else {
-                        state.currentLocal?.name ?: stringResource(R.string.label_no_track)
-                    },
+                    text = state.currentVideo.title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = palette.textPrimary,
@@ -275,11 +235,7 @@ fun YouTubeWatchSection(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = if (state.playbackMode == PlaybackMode.YOUTUBE) {
-                            state.currentVideo.author
-                        } else {
-                            stringResource(R.string.label_local_library)
-                        },
+                        text = state.currentVideo.author,
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textMuted,
                         maxLines = 1,
@@ -292,11 +248,7 @@ fun YouTubeWatchSection(
                         color = palette.textMuted
                     )
                     Text(
-                        text = if (state.playbackMode == PlaybackMode.YOUTUBE) {
-                            state.settings.quality.label.substringBefore(" ")
-                        } else {
-                            stringResource(R.string.label_offline)
-                        },
+                        text = state.settings.quality.label.substringBefore(" "),
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.textMuted
                     )
@@ -395,21 +347,30 @@ fun YouTubeWatchSection(
             contentPadding = PaddingValues(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (state.playbackMode == PlaybackMode.YOUTUBE) {
-                item {
-                    YouTubeActionPill(
-                        icon = if (state.isCurrentFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        label = if (state.isCurrentFavorite) {
-                            stringResource(R.string.pill_liked)
-                        } else {
-                            stringResource(R.string.pill_like)
-                        },
-                        highlighted = state.isCurrentFavorite,
-                        highlightColor = RoseBright,
-                        onClick = onToggleFavorite,
-                        modifier = Modifier.testTag("favorite_current_button")
-                    )
-                }
+            item {
+                YouTubeActionPill(
+                    icon = if (state.isCurrentFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    label = if (state.isCurrentFavorite) {
+                        stringResource(R.string.pill_liked)
+                    } else {
+                        stringResource(R.string.pill_like)
+                    },
+                    highlighted = state.isCurrentFavorite,
+                    highlightColor = RoseBright,
+                    onClick = onToggleFavorite,
+                    modifier = Modifier.testTag("favorite_current_button")
+                )
+            }
+
+            item {
+                YouTubeActionPill(
+                    icon = Icons.Filled.PictureInPictureAlt,
+                    label = stringResource(R.string.pill_pip),
+                    highlighted = false,
+                    highlightColor = palette.accentText,
+                    onClick = onEnterPip,
+                    modifier = Modifier.testTag("pip_pill_button")
+                )
             }
 
             item {
@@ -469,31 +430,148 @@ fun YouTubeWatchSection(
 
             item {
                 YouTubeActionPill(
-                    icon = Icons.Filled.FolderOpen,
-                    label = stringResource(R.string.pill_local_file),
-                    highlighted = state.playbackMode == PlaybackMode.LOCAL,
-                    highlightColor = CyanBright,
-                    onClick = onOpenLocalFiles,
-                    modifier = Modifier.testTag("open_local_files_button")
+                    icon = Icons.AutoMirrored.Filled.OpenInNew,
+                    label = stringResource(R.string.label_youtube),
+                    highlighted = false,
+                    highlightColor = palette.accentText,
+                    onClick = { onOpenOnYouTube(state.currentVideo.id) },
+                    modifier = Modifier.testTag("open_external_youtube_button")
                 )
-            }
-
-            if (state.playbackMode == PlaybackMode.YOUTUBE) {
-                item {
-                    YouTubeActionPill(
-                        icon = Icons.AutoMirrored.Filled.OpenInNew,
-                        label = stringResource(R.string.label_youtube),
-                        highlighted = false,
-                        highlightColor = palette.accentText,
-                        onClick = { onOpenOnYouTube(state.currentVideo.id) },
-                        modifier = Modifier.testTag("open_external_youtube_button")
-                    )
-                }
             }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
         HorizontalDivider(color = palette.cardBorder.copy(alpha = 0.6f))
+    }
+}
+
+@Composable
+fun MiniPlayerBar(
+    state: MyTubeUiState,
+    onTogglePlayPause: () -> Unit,
+    onExpand: () -> Unit,
+    onMiniVideoBoundsChanged: (Rect) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalMyTubePalette.current
+    val density = LocalDensity.current
+    val expandThresholdPx = with(density) { 36.dp.toPx() }
+    var dragAccumulated by remember { mutableFloatStateOf(0f) }
+
+    val progress = remember(state.currentTime, state.duration, state.isLiveStream) {
+        if (state.isLiveStream) {
+            1f
+        } else if (state.duration > 0.0) {
+            (state.currentTime / state.duration).toFloat().coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+    }
+
+    Surface(
+        color = palette.headerBg,
+        tonalElevation = 4.dp,
+        shadowElevation = 6.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = { dragAccumulated = 0f },
+                    onVerticalDrag = { _, dragAmount ->
+                        dragAccumulated += dragAmount
+                    },
+                    onDragEnd = {
+                        if (dragAccumulated <= -expandThresholdPx) {
+                            onExpand()
+                        }
+                        dragAccumulated = 0f
+                    },
+                    onDragCancel = { dragAccumulated = 0f }
+                )
+            }
+            .testTag("mini_player_bar")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Sleek YouTube-style red progress hairline along top edge
+            LinearProgressIndicator(
+                progress = { progress },
+                color = palette.accentBg,
+                trackColor = palette.cardBorder.copy(alpha = 0.5f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .clickable(onClick = onExpand),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Anchor box for the single persistent live WebView (16:9 mini video)
+                Box(
+                    modifier = Modifier
+                        .width(114.dp)
+                        .height(64.dp)
+                        .background(Color.Black)
+                        .onGloballyPositioned { coords ->
+                            onMiniVideoBoundsChanged(coords.boundsInRoot())
+                        }
+                )
+
+                Spacer(modifier = Modifier.width(10.dp))
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = state.currentVideo.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = state.currentVideo.author,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                IconButton(
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier.testTag("mini_play_pause_button")
+                ) {
+                    Icon(
+                        imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (state.isPlaying) {
+                            stringResource(R.string.action_pause)
+                        } else {
+                            stringResource(R.string.action_play)
+                        },
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onExpand,
+                    modifier = Modifier.testTag("mini_expand_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowUp,
+                        contentDescription = stringResource(R.string.cd_expand_player),
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            }
+        }
     }
 }
 

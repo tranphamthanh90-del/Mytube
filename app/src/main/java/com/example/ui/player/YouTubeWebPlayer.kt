@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -26,6 +28,7 @@ import com.example.data.model.QualityId
 import com.example.data.model.extractYouTubeId
 import java.lang.ref.WeakReference
 import java.net.URLEncoder
+import kotlin.math.abs
 
 private val SAFE_VIDEO_ID = Regex("^[a-zA-Z0-9_-]{11}$")
 private const val EMBED_ORIGIN = "https://${BuildConfig.APPLICATION_ID}"
@@ -146,7 +149,7 @@ private class InAppSearchBridge(
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
+@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 @Composable
 fun YouTubeWebPlayer(
     videoId: String,
@@ -161,6 +164,9 @@ fun YouTubeWebPlayer(
     onEnded: () -> Unit,
     onProgress: (Double, Double) -> Unit,
     onError: (Int) -> Unit,
+    swipeDownEnabled: Boolean = false,
+    onSwipeDragOffset: (Float) -> Unit = {},
+    onSwipeDownToMinimize: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     // useNoCookie == true => Direct YouTube Mobile Engine (m.youtube.com/watch) - plays ALL videos with zero embed blocks
@@ -176,6 +182,9 @@ fun YouTubeWebPlayer(
     val latestRate by rememberUpdatedState(playbackRate)
     val latestVolume by rememberUpdatedState(volume)
     val latestMuted by rememberUpdatedState(isMuted)
+    val latestSwipeDownEnabled = rememberUpdatedState(swipeDownEnabled)
+    val latestOnSwipeDragOffset = rememberUpdatedState(onSwipeDragOffset)
+    val latestOnSwipeDown = rememberUpdatedState(onSwipeDownToMinimize)
 
     LaunchedEffect(videoId, quality, directYouTubeMode) {
         controller.loadVideo(videoId, quality)
@@ -226,6 +235,63 @@ fun YouTubeWebPlayer(
                     CookieManager.getInstance().apply {
                         setAcceptCookie(true)
                         setAcceptThirdPartyCookies(webView, true)
+                    }
+
+                    // Detect downward swipe directly on the video stage to dock into MiniPlayer
+                    var touchStartX = 0f
+                    var touchStartY = 0f
+                    var isSwipingDown = false
+                    val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+                    val dismissThresholdPx = 72f * context.resources.displayMetrics.density
+
+                    setOnTouchListener { v, event ->
+                        if (!latestSwipeDownEnabled.value) {
+                            if (isSwipingDown) {
+                                isSwipingDown = false
+                                latestOnSwipeDragOffset.value(0f)
+                            }
+                            return@setOnTouchListener false
+                        }
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> {
+                                touchStartX = event.rawX
+                                touchStartY = event.rawY
+                                isSwipingDown = false
+                                false
+                            }
+                            MotionEvent.ACTION_MOVE -> {
+                                val dx = event.rawX - touchStartX
+                                val dy = event.rawY - touchStartY
+                                if (!isSwipingDown && dy > touchSlop * 2f && dy > abs(dx) * 1.4f) {
+                                    isSwipingDown = true
+                                    val cancelEvent = MotionEvent.obtain(event).apply {
+                                        action = MotionEvent.ACTION_CANCEL
+                                    }
+                                    v.onTouchEvent(cancelEvent)
+                                    cancelEvent.recycle()
+                                }
+                                if (isSwipingDown) {
+                                    latestOnSwipeDragOffset.value(dy.coerceAtLeast(0f))
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                if (isSwipingDown) {
+                                    val dy = event.rawY - touchStartY
+                                    isSwipingDown = false
+                                    latestOnSwipeDragOffset.value(0f)
+                                    if (event.actionMasked == MotionEvent.ACTION_UP && dy >= dismissThresholdPx) {
+                                        latestOnSwipeDown.value()
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            else -> false
+                        }
                     }
 
                     settings.apply {

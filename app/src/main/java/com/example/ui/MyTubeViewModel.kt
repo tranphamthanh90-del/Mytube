@@ -8,8 +8,6 @@ import com.example.data.local.SettingsDataStore
 import com.example.data.model.ActiveTab
 import com.example.data.model.AppSettings
 import com.example.data.model.DefaultCatalog
-import com.example.data.model.LocalTrack
-import com.example.data.model.PlaybackMode
 import com.example.data.model.QualityId
 import com.example.data.model.RepeatMode
 import com.example.data.model.ThemeId
@@ -19,7 +17,6 @@ import com.example.data.model.extractYouTubeId
 import com.example.data.model.formatTime
 import com.example.data.remote.YouTubeOEmbedClient
 import com.example.data.repository.MyTubeRepository
-import com.example.ui.player.LocalPlayerController
 import com.example.ui.player.YouTubePlayerController
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -37,10 +34,8 @@ data class MyTubeUiState(
     val favorites: List<VideoItem> = emptyList(),
     val history: List<VideoItem> = emptyList(),
     val notes: List<TimestampNote> = emptyList(),
-    val localTracks: List<LocalTrack> = emptyList(),
-    val playbackMode: PlaybackMode = PlaybackMode.YOUTUBE,
     val currentVideo: VideoItem = DefaultCatalog.initialVideos().first(),
-    val currentLocal: LocalTrack? = null,
+    val isPlayerMinimized: Boolean = false,
     val isPlaying: Boolean = false,
     val isLiveStream: Boolean = false,
     val currentTime: Double = 0.0,
@@ -82,7 +77,6 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     val youTubeController = YouTubePlayerController()
-    val localController = LocalPlayerController()
 
     private val _uiState = MutableStateFlow(MyTubeUiState())
     val uiState: StateFlow<MyTubeUiState> = _uiState.asStateFlow()
@@ -195,14 +189,21 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun minimizePlayer() {
+        _uiState.update { it.copy(isPlayerMinimized = true) }
+    }
+
+    fun expandPlayer() {
+        _uiState.update { it.copy(isPlayerMinimized = false) }
+    }
+
     fun selectVideo(video: VideoItem, seekSeconds: Double? = null) {
         autoSkipJob?.cancel()
-        localController.pause()
         pendingSeekAfterLoad = seekSeconds
         _uiState.update {
             it.copy(
-                playbackMode = PlaybackMode.YOUTUBE,
                 currentVideo = video,
+                isPlayerMinimized = false,
                 playerError = null,
                 isLiveStream = false,
                 loopA = null,
@@ -224,6 +225,7 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update {
                 it.copy(
                     isSearching = true,
+                    isPlayerMinimized = true,
                     activeSearchQuery = trimmed,
                     searchResults = emptyList()
                 )
@@ -286,45 +288,6 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
         notify("Đã xóa lịch sử phát")
     }
 
-    fun addLocalTracks(tracks: List<LocalTrack>) {
-        if (tracks.isEmpty()) return
-        youTubeController.pause()
-        _uiState.update { state ->
-            state.copy(
-                localTracks = tracks + state.localTracks,
-                playbackMode = PlaybackMode.LOCAL,
-                currentLocal = tracks.first(),
-                activeTab = ActiveTab.LOCAL,
-                playerError = null,
-                loopA = null,
-                loopB = null,
-                abEnabled = false
-            )
-        }
-        notify("Đã mở ${tracks.size} tệp ngoại tuyến trên máy")
-    }
-
-    fun selectLocalTrack(track: LocalTrack) {
-        youTubeController.pause()
-        _uiState.update {
-            it.copy(
-                playbackMode = PlaybackMode.LOCAL,
-                currentLocal = track,
-                playerError = null,
-                loopA = null,
-                loopB = null,
-                abEnabled = false
-            )
-        }
-    }
-
-    fun removeLocalTrack(trackId: String) {
-        _uiState.update { state ->
-            val updated = state.localTracks.filterNot { it.id == trackId }
-            val nextCurrent = if (state.currentLocal?.id == trackId) updated.firstOrNull() else state.currentLocal
-            state.copy(localTracks = updated, currentLocal = nextCurrent)
-        }
-    }
 
     fun addTimestampNote() {
         val state = _uiState.value
@@ -353,7 +316,8 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
 
     fun jumpToNote(note: TimestampNote) {
         val state = _uiState.value
-        if (state.playbackMode == PlaybackMode.YOUTUBE && state.currentVideo.id == note.videoId) {
+        if (state.currentVideo.id == note.videoId) {
+            expandPlayer()
             seekTo(note.time.toDouble())
         } else {
             val target = state.queue.firstOrNull { it.id == note.videoId }
@@ -371,51 +335,23 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
 
     fun togglePlayPause() {
         val state = _uiState.value
-        if (state.playbackMode == PlaybackMode.YOUTUBE) {
-            if (state.isPlaying) {
-                youTubeController.pause()
-                _uiState.update { it.copy(isPlaying = false) }
-            } else {
-                youTubeController.play()
-                _uiState.update { it.copy(isPlaying = true) }
-            }
+        if (state.isPlaying) {
+            youTubeController.pause()
+            _uiState.update { it.copy(isPlaying = false) }
         } else {
-            if (localController.isPlaying()) {
-                localController.pause()
-                _uiState.update { it.copy(isPlaying = false) }
-            } else {
-                localController.play()
-                _uiState.update { it.copy(isPlaying = true) }
-            }
+            youTubeController.play()
+            _uiState.update { it.copy(isPlaying = true) }
         }
     }
 
     fun seekTo(seconds: Double) {
         val clamped = seconds.coerceAtLeast(0.0)
-        if (_uiState.value.playbackMode == PlaybackMode.YOUTUBE) {
-            youTubeController.seekTo(clamped)
-        } else {
-            localController.seekTo(clamped)
-        }
+        youTubeController.seekTo(clamped)
         _uiState.update { it.copy(currentTime = clamped) }
     }
 
     fun handleNext() {
         val state = _uiState.value
-        if (state.playbackMode == PlaybackMode.LOCAL) {
-            val list = state.localTracks
-            val cur = state.currentLocal ?: return
-            if (list.isEmpty()) return
-            val idx = list.indexOfFirst { it.id == cur.id }
-            val nextIdx = if (state.shuffle && list.size > 1) {
-                list.indices.filter { it != idx }.random()
-            } else {
-                (idx + 1) % list.size
-            }
-            selectLocalTrack(list[nextIdx])
-            return
-        }
-
         val q = state.queue
         if (q.isEmpty()) return
         val idx = q.indexOfFirst { it.id == state.currentVideo.id }
@@ -429,16 +365,6 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
 
     fun handlePrevious() {
         val state = _uiState.value
-        if (state.playbackMode == PlaybackMode.LOCAL) {
-            val list = state.localTracks
-            val cur = state.currentLocal ?: return
-            if (list.isEmpty()) return
-            val idx = list.indexOfFirst { it.id == cur.id }
-            val prevIdx = if (idx <= 0) list.lastIndex else idx - 1
-            selectLocalTrack(list[prevIdx])
-            return
-        }
-
         val q = state.queue
         if (q.isEmpty()) return
         val idx = q.indexOfFirst { it.id == state.currentVideo.id }
@@ -513,7 +439,6 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
                 if (next <= 0) {
                     _uiState.update { it.copy(sleepSeconds = 0, isPlaying = false) }
                     youTubeController.pause()
-                    localController.pause()
                     notify("Đã hết giờ hẹn, MyTube tự động tạm dừng phát nhạc.")
                     break
                 } else {
@@ -581,11 +506,7 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
         when (state.repeatMode) {
             RepeatMode.ONE -> {
                 seekTo(0.0)
-                if (state.playbackMode == PlaybackMode.YOUTUBE) {
-                    youTubeController.play()
-                } else {
-                    localController.play()
-                }
+                youTubeController.play()
                 _uiState.update { it.copy(isPlaying = true) }
             }
             RepeatMode.ALL -> handleNext()
@@ -611,10 +532,6 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun onLocalError(message: String) {
-        _uiState.update { it.copy(playerError = message, isPlaying = false) }
-        notify(message)
-    }
 
     fun setTheme(themeId: ThemeId) {
         viewModelScope.launch {

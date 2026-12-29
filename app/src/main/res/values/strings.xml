@@ -1,5 +1,6 @@
 <resources>
     <string name="app_name">MyTube</string>
+    <string name="app_brand_byline">by Mr. Thành</string>
     <string name="app_header_title">MyTube by Mr. Trần Thành</string>
     <string name="app_header_subtitle">Tác giả: Trần Phạm Thành • Trình phát thông minh</string>
     <string name="action_background_audio">Nghe nhạc nền</string>
@@ -65,7 +66,7 @@
     <string name="settings_autoskip_title">Tự bỏ qua bài lỗi phát nhúng</string>
     <string name="settings_autoskip_desc">Tự chuyển sang bài kế tiếp sau 3,5 giây nếu video bị lỗi</string>
     <string name="settings_info_title">Thông tin ứng dụng</string>
-    <string name="settings_info_name">Tên ứng dụng: MyTube v1.2</string>
+    <string name="settings_info_name">Tên ứng dụng: MyTube v1.3</string>
     <string name="settings_info_header">Tiêu đề: MyTube by Mr. Trần Thành</string>
     <string name="settings_info_author">Tác giả: Trần Phạm Thành</string>
     <string name="error_switch_host">Đổi chế độ phát (%1$s)</string>
@@ -90,4 +91,8 @@
     <string name="placeholder_search_or_paste">Dán link YouTube hoặc tìm video...</string>
     <string name="cd_search_or_add">Tìm kiếm hoặc dán link YouTube</string>
     <string name="cd_back">Quay lại</string>
+    <string name="pill_pip">PiP</string>
+    <string name="cd_enter_pip">Thu nhỏ cửa sổ nổi (PiP)</string>
+    <string name="cd_minimize_player">Thu gọn trình phát xuống dưới</string>
+    <string name="cd_expand_player">Mở rộng trình phát video</string>
 </resources>

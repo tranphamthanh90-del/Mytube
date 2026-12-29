@@ -19,9 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Tv
-import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,17 +41,13 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.ActiveTab
-import com.example.data.model.LocalTrack
-import com.example.data.model.PlaybackMode
 import com.example.data.model.TimestampNote
 import com.example.data.model.VideoItem
 import com.example.data.model.formatTime
 import com.example.ui.MyTubeUiState
-import com.example.ui.theme.CyanBright
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalMyTubePalette
 import com.example.ui.theme.RoseBright
-import com.example.ui.theme.RoseSoft
 
 @Composable
 fun YouTubeFeedSection(
@@ -63,9 +56,6 @@ fun YouTubeFeedSection(
     onRemoveFromQueue: (String) -> Unit,
     onToggleFavorite: (VideoItem) -> Unit,
     onClearHistory: () -> Unit,
-    onPickLocalFiles: () -> Unit,
-    onSelectLocalTrack: (LocalTrack) -> Unit,
-    onRemoveLocalTrack: (String) -> Unit,
     onNoteTextChange: (String) -> Unit,
     onAddNote: () -> Unit,
     onJumpToNote: (TimestampNote) -> Unit,
@@ -90,7 +80,6 @@ fun YouTubeFeedSection(
                 ActiveTab.QUEUE -> stringResource(R.string.section_up_next)
                 ActiveTab.FAVORITES -> stringResource(R.string.section_favorites_title)
                 ActiveTab.HISTORY -> stringResource(R.string.section_history_title)
-                ActiveTab.LOCAL -> stringResource(R.string.section_local_title)
                 ActiveTab.NOTES -> stringResource(R.string.section_notes_title)
             }
             Text(
@@ -121,9 +110,7 @@ fun YouTubeFeedSection(
                     EmptyFeedHint(stringResource(R.string.empty_queue))
                 } else {
                     state.queue.forEach { item ->
-                        val isActive =
-                            state.playbackMode == PlaybackMode.YOUTUBE &&
-                                state.currentVideo.id == item.id
+                        val isActive = state.currentVideo.id == item.id
                         YouTubeVideoFeedRow(
                             item = item,
                             isActive = isActive,
@@ -141,9 +128,7 @@ fun YouTubeFeedSection(
                     EmptyFeedHint(stringResource(R.string.empty_favorites))
                 } else {
                     state.favorites.forEach { item ->
-                        val isActive =
-                            state.playbackMode == PlaybackMode.YOUTUBE &&
-                                state.currentVideo.id == item.id
+                        val isActive = state.currentVideo.id == item.id
                         YouTubeVideoFeedRow(
                             item = item,
                             isActive = isActive,
@@ -169,89 +154,6 @@ fun YouTubeFeedSection(
                             deleteTint = palette.textMuted,
                             testTag = "history_item_${item.id}"
                         )
-                    }
-                }
-            }
-
-            ActiveTab.LOCAL -> {
-                MyTubeAccentButton(
-                    onClick = onPickLocalFiles,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("pick_local_media_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Upload,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.action_pick_local_media),
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-
-                if (state.localTracks.isEmpty()) {
-                    EmptyFeedHint(stringResource(R.string.empty_local))
-                } else {
-                    state.localTracks.forEach { track ->
-                        val isActive =
-                            state.playbackMode == PlaybackMode.LOCAL &&
-                                state.currentLocal?.id == track.id
-                        val shape = RoundedCornerShape(12.dp)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(shape)
-                                .background(if (isActive) palette.activeItemBg else Color.Transparent)
-                                .clickable { onSelectLocalTrack(track) }
-                                .padding(start = 10.dp, top = 8.dp, bottom = 8.dp, end = 2.dp)
-                                .testTag("local_track_${track.id}"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(palette.cardBg),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (track.isVideo) Icons.Filled.Tv else Icons.Filled.MusicNote,
-                                    contentDescription = null,
-                                    tint = if (track.isVideo) RoseSoft else CyanBright,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = track.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = palette.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (track.isVideo) "Video ngoại tuyến" else "Âm thanh ngoại tuyến",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.textMuted
-                                )
-                            }
-                            IconButton(
-                                onClick = { onRemoveLocalTrack(track.id) },
-                                modifier = Modifier.testTag("delete_local_${track.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.DeleteOutline,
-                                    contentDescription = stringResource(R.string.cd_delete),
-                                    tint = palette.textMuted,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
                     }
                 }
             }

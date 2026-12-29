@@ -61,11 +61,7 @@ enum class RepeatMode {
 }
 
 enum class ActiveTab {
-    QUEUE, FAVORITES, HISTORY, LOCAL, NOTES
-}
-
-enum class PlaybackMode {
-    YOUTUBE, LOCAL
+    QUEUE, FAVORITES, HISTORY, NOTES
 }
 
 @JsonClass(generateAdapter = true)
@@ -75,13 +71,6 @@ data class VideoItem(
     val author: String,
     val thumbnail: String,
     val addedAt: Long
-)
-
-data class LocalTrack(
-    val id: String,
-    val name: String,
-    val uriString: String,
-    val isVideo: Boolean
 )
 
 @JsonClass(generateAdapter = true)
