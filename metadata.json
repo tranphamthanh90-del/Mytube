@@ -1,0 +1,6 @@
+{
+  "name": "MyTube",
+  "description": "MyTube by Mr. Trần Thành — Trình phát YouTube và nhạc ngoại tuyến đa chủ đề, hỗ trợ lặp A-B, hẹn giờ tắt nhạc và ghi chú theo giây.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

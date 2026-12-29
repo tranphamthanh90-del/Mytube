@@ -1,0 +1,1929 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  Play,
+  Pause,
+  SkipForward,
+  SkipBack,
+  Volume2,
+  VolumeX,
+  Settings,
+  Search,
+  Plus,
+  Trash2,
+  Heart,
+  Clock,
+  Repeat,
+  Repeat1,
+  Moon,
+  Palette,
+  ListMusic,
+  FolderOpen,
+  Timer,
+  Gauge,
+  ExternalLink,
+  Bookmark,
+  Music,
+  Info,
+  X,
+  Download,
+  Upload,
+  History,
+  Link2,
+  EyeOff,
+  Shuffle,
+  AlertCircle,
+  Check,
+  Sparkles,
+  RefreshCw,
+  Tv,
+} from 'lucide-react';
+
+declare global {
+  interface Window {
+    YT: any;
+    onYouTubeIframeAPIReady: (() => void) | undefined;
+  }
+}
+
+type ThemeId = 'default' | 'terracotta' | 'liquid-glass' | 'emerald' | 'light';
+type QualityId = 'default' | 'hd1080' | 'hd720' | 'large' | 'medium' | 'small';
+type RepeatMode = 'off' | 'all' | 'one';
+type ActiveTab = 'queue' | 'favorites' | 'history' | 'local' | 'notes';
+
+interface VideoItem {
+  id: string;
+  title: string;
+  author: string;
+  thumbnail: string;
+  addedAt: number;
+}
+
+interface LocalTrack {
+  id: string;
+  name: string;
+  url: string;
+  type: 'audio' | 'video';
+}
+
+interface TimestampNote {
+  id: string;
+  videoId: string;
+  videoTitle: string;
+  time: number;
+  text: string;
+}
+
+const STORAGE_KEYS = {
+  QUEUE: 'mytube_tpt_queue_v1',
+  FAVORITES: 'mytube_tpt_favs_v1',
+  HISTORY: 'mytube_tpt_hist_v1',
+  NOTES: 'mytube_tpt_notes_v1',
+  SETTINGS: 'mytube_tpt_settings_v1',
+};
+
+const DEFAULT_VIDEOS: VideoItem[] = [
+  {
+    id: 'LXb3EKWsInQ',
+    title: 'COSTA RICA IN 4K 60fps HDR (Ultra HD)',
+    author: 'Jacob + Katie Schwarz',
+    thumbnail: 'https://i.ytimg.com/vi/LXb3EKWsInQ/hqdefault.jpg',
+    addedAt: Date.now() - 3000,
+  },
+  {
+    id: 'aqz-KE-bpKQ',
+    title: 'Big Buck Bunny 60fps 4K - Blender Open Movie',
+    author: 'Blender Foundation',
+    thumbnail: 'https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg',
+    addedAt: Date.now() - 2000,
+  },
+  {
+    id: 'jfKfPfyJRdk',
+    title: 'lofi hip hop radio 📚 beats to relax/study to',
+    author: 'Lofi Girl',
+    thumbnail: 'https://i.ytimg.com/vi/jfKfPfyJRdk/hqdefault.jpg',
+    addedAt: Date.now() - 1000,
+  },
+];
+
+const THEMES: Record<
+  ThemeId,
+  {
+    name: string;
+    desc: string;
+    bgStyle: React.CSSProperties;
+    cardClass: string;
+    cardStyle?: React.CSSProperties;
+    textClass: string;
+    mutedClass: string;
+    accentBg: string;
+    accentText: string;
+    borderClass: string;
+    inputClass: string;
+    swatch: string;
+  }
+> = {
+  default: {
+    name: 'Mặc định (Midnight)',
+    desc: 'Tối hiện đại, chuẩn giải trí ban đêm',
+    bgStyle: { background: 'linear-gradient(145deg, #0b0d12 0%, #141824 100%)' },
+    cardClass: 'bg-zinc-900/90 border border-zinc-800',
+    textClass: 'text-zinc-100',
+    mutedClass: 'text-zinc-400',
+    accentBg: 'bg-rose-600 hover:bg-rose-500 text-white',
+    accentText: 'text-rose-400',
+    borderClass: 'border-zinc-800',
+    inputClass: 'bg-zinc-950/90 border-zinc-700 text-zinc-100 placeholder-zinc-500',
+    swatch: 'linear-gradient(135deg, #0f172a, #e11d48)',
+  },
+  terracotta: {
+    name: 'Cam Đất (Terracotta)',
+    desc: 'Ấm áp, sang trọng tông đất nung',
+    bgStyle: {
+      background: 'linear-gradient(145deg, #24130d 0%, #3b1e13 48%, #1c0f0a 100%)',
+    },
+    cardClass: 'bg-[#2f1810]/85 border border-[#6e3a26]/60',
+    textClass: 'text-[#fff3eb]',
+    mutedClass: 'text-[#d9a892]',
+    accentBg: 'bg-[#d96b43] hover:bg-[#e57c55] text-white',
+    accentText: 'text-[#f29572]',
+    borderClass: 'border-[#6e3a26]/60',
+    inputClass:
+      'bg-[#1e0f0a]/90 border-[#7d432c] text-[#fff3eb] placeholder-[#b9836c]',
+    swatch: 'linear-gradient(135deg, #5c2817, #d96b43)',
+  },
+  'liquid-glass': {
+    name: 'Liquid Glass (Kính Lỏng)',
+    desc: 'Hiệu ứng kính mờ trong suốt nổi khối đa sắc',
+    bgStyle: {
+      background:
+        'radial-gradient(circle at 15% 20%, #38bdf8 0%, transparent 45%), radial-gradient(circle at 85% 25%, #a855f7 0%, transparent 45%), radial-gradient(circle at 50% 85%, #f43f5e 0%, transparent 48%), linear-gradient(135deg, #090d1f 0%, #151936 100%)',
+      backgroundAttachment: 'fixed',
+    },
+    cardClass: 'border border-white/25',
+    cardStyle: {
+      background: 'rgba(255, 255, 255, 0.11)',
+      backdropFilter: 'blur(24px) saturate(185%)',
+      WebkitBackdropFilter: 'blur(24px) saturate(185%)',
+      boxShadow:
+        'inset 0 1px 1px rgba(255,255,255,0.4), 0 12px 32px rgba(0,0,0,0.28)',
+    },
+    textClass: 'text-white',
+    mutedClass: 'text-white/75',
+    accentBg: 'bg-white/25 hover:bg-white/35 text-white border border-white/35',
+    accentText: 'text-cyan-200',
+    borderClass: 'border-white/20',
+    inputClass:
+      'bg-black/25 border-white/30 text-white placeholder-white/60 backdrop-blur-md',
+    swatch: 'linear-gradient(135deg, #38bdf8, #a855f7, #f43f5e)',
+  },
+  emerald: {
+    name: 'Ngọc Lục Bảo',
+    desc: 'Dịu mắt, thư giãn khi nghe nhạc lâu',
+    bgStyle: {
+      background: 'linear-gradient(145deg, #061b17 0%, #0d2e27 55%, #041310 100%)',
+    },
+    cardClass: 'bg-[#0b2520]/85 border border-emerald-800/60',
+    textClass: 'text-emerald-50',
+    mutedClass: 'text-emerald-300/75',
+    accentBg: 'bg-emerald-600 hover:bg-emerald-500 text-white',
+    accentText: 'text-emerald-400',
+    borderClass: 'border-emerald-800/60',
+    inputClass:
+      'bg-[#061814]/90 border-emerald-700/70 text-emerald-50 placeholder-emerald-400/50',
+    swatch: 'linear-gradient(135deg, #064e3b, #10b981)',
+  },
+  light: {
+    name: 'Sáng Tối Giản',
+    desc: 'Rõ nét, dễ nhìn ngoài trời ban ngày',
+    bgStyle: { background: 'linear-gradient(145deg, #f4f6fa 0%, #e6ebf4 100%)' },
+    cardClass: 'bg-white/95 border border-slate-200 shadow-sm',
+    textClass: 'text-slate-900',
+    mutedClass: 'text-slate-500',
+    accentBg: 'bg-rose-600 hover:bg-rose-500 text-white',
+    accentText: 'text-rose-600',
+    borderClass: 'border-slate-200',
+    inputClass: 'bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400',
+    swatch: 'linear-gradient(135deg, #ffffff, #cbd5e1)',
+  },
+};
+
+const QUALITY_OPTIONS: { value: QualityId; label: string }[] = [
+  { value: 'default', label: 'Tự động (Khuyên dùng)' },
+  { value: 'hd1080', label: '1080p Full HD' },
+  { value: 'hd720', label: '720p HD' },
+  { value: 'large', label: '480p Tiêu chuẩn' },
+  { value: 'medium', label: '360p Tiết kiệm mạng' },
+  { value: 'small', label: '240p Nhẹ nhất (Nghe nhạc)' },
+];
+
+function extractYouTubeId(input: string): string | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+
+  try {
+    const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const url = new URL(normalized);
+    const host = url.hostname.replace(/^www\./, '');
+
+    if (host === 'youtu.be') {
+      const id = url.pathname.split('/').filter(Boolean)[0];
+      return id && id.length === 11 ? id : null;
+    }
+
+    if (
+      host === 'youtube.com' ||
+      host === 'm.youtube.com' ||
+      host === 'music.youtube.com' ||
+      host === 'youtube-nocookie.com'
+    ) {
+      const vParam = url.searchParams.get('v');
+      if (vParam && vParam.length === 11) return vParam;
+
+      const segments = url.pathname.split('/').filter(Boolean);
+      if (
+        segments.length >= 2 &&
+        ['embed', 'shorts', 'live', 'v'].includes(segments[0])
+      ) {
+        return segments[1].length === 11 ? segments[1] : null;
+      }
+    }
+  } catch {
+    // Fallback regex
+  }
+
+  const regex =
+    /(?:youtube\.com\/(?:watch\?.*v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/;
+  const match = trimmed.match(regex);
+  return match ? match[1] : null;
+}
+
+function formatTime(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '00:00';
+  const total = Math.floor(sec);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export default function App() {
+  // Persisted settings
+  const [themeId, setThemeId] = useState<ThemeId>('liquid-glass');
+  const [quality, setQuality] = useState<QualityId>('hd720');
+  const [useNoCookie, setUseNoCookie] = useState<boolean>(true);
+  const [autoSkipError, setAutoSkipError] = useState<boolean>(true);
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [repeatMode, setRepeatMode] = useState<RepeatMode>('all');
+  const [shuffle, setShuffle] = useState<boolean>(false);
+
+  // Media lists
+  const [queue, setQueue] = useState<VideoItem[]>(DEFAULT_VIDEOS);
+  const [favorites, setFavorites] = useState<VideoItem[]>([]);
+  const [history, setHistory] = useState<VideoItem[]>([]);
+  const [notes, setNotes] = useState<TimestampNote[]>([]);
+  const [localTracks, setLocalTracks] = useState<LocalTrack[]>([]);
+
+  // Active playback state
+  const [playbackMode, setPlaybackMode] = useState<'youtube' | 'local'>('youtube');
+  const [currentVideo, setCurrentVideo] = useState<VideoItem>(DEFAULT_VIDEOS[0]);
+  const [currentLocal, setCurrentLocal] = useState<LocalTrack | null>(null);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [currentTime, setCurrentTime] = useState<number>(0);
+  const [duration, setDuration] = useState<number>(0);
+  const [volume, setVolume] = useState<number>(90);
+  const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [playerError, setPlayerError] = useState<string | null>(null);
+  const [apiReady, setApiReady] = useState<boolean>(false);
+
+  // UI & Utilities
+  const [urlInput, setUrlInput] = useState<string>('');
+  const [searchKeyword, setSearchKeyword] = useState<string>('');
+  const [isAdding, setIsAdding] = useState<boolean>(false);
+  const [activeTab, setActiveTab] = useState<ActiveTab>('queue');
+  const [showSettings, setShowSettings] = useState<boolean>(false);
+  const [audioDimMode, setAudioDimMode] = useState<boolean>(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // A-B Loop
+  const [loopA, setLoopA] = useState<number | null>(null);
+  const [loopB, setLoopB] = useState<number | null>(null);
+  const [abEnabled, setAbEnabled] = useState<boolean>(false);
+
+  // Sleep Timer (seconds remaining)
+  const [sleepSeconds, setSleepSeconds] = useState<number>(0);
+
+  // Timestamp note input
+  const [noteText, setNoteText] = useState<string>('');
+
+  // Refs
+  const ytContainerRef = useRef<HTMLDivElement | null>(null);
+  const ytPlayerRef = useRef<any>(null);
+  const localMediaRef = useRef<HTMLVideoElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const theme = THEMES[themeId];
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Load saved state
+  useEffect(() => {
+    try {
+      const savedSettings = localStorage.getItem(STORAGE_KEYS.SETTINGS);
+      if (savedSettings) {
+        const parsed = JSON.parse(savedSettings);
+        if (parsed.themeId && THEMES[parsed.themeId as ThemeId]) {
+          setThemeId(parsed.themeId);
+        }
+        if (parsed.quality) setQuality(parsed.quality);
+        if (typeof parsed.useNoCookie === 'boolean') setUseNoCookie(parsed.useNoCookie);
+        if (typeof parsed.autoSkipError === 'boolean') setAutoSkipError(parsed.autoSkipError);
+      }
+      const savedQueue = localStorage.getItem(STORAGE_KEYS.QUEUE);
+      if (savedQueue) {
+        const q = JSON.parse(savedQueue);
+        if (Array.isArray(q) && q.length > 0) {
+          setQueue(q);
+          setCurrentVideo(q[0]);
+        }
+      }
+      const savedFavs = localStorage.getItem(STORAGE_KEYS.FAVORITES);
+      if (savedFavs) setFavorites(JSON.parse(savedFavs));
+      const savedHist = localStorage.getItem(STORAGE_KEYS.HISTORY);
+      if (savedHist) setHistory(JSON.parse(savedHist));
+      const savedNotes = localStorage.getItem(STORAGE_KEYS.NOTES);
+      if (savedNotes) setNotes(JSON.parse(savedNotes));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  // Persist changes
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.SETTINGS,
+        JSON.stringify({ themeId, quality, useNoCookie, autoSkipError })
+      );
+    } catch {}
+  }, [themeId, quality, useNoCookie, autoSkipError]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.QUEUE, JSON.stringify(queue));
+    } catch {}
+  }, [queue]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.FAVORITES, JSON.stringify(favorites));
+    } catch {}
+  }, [favorites]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.HISTORY, JSON.stringify(history));
+    } catch {}
+  }, [history]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.NOTES, JSON.stringify(notes));
+    } catch {}
+  }, [notes]);
+
+  // Load YouTube IFrame API once
+  useEffect(() => {
+    if (window.YT && window.YT.Player) {
+      setApiReady(true);
+      return;
+    }
+    const prevCallback = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => {
+      if (prevCallback) prevCallback();
+      setApiReady(true);
+    };
+    if (!document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) {
+      const tag = document.createElement('script');
+      tag.src = 'https://www.youtube.com/iframe_api';
+      tag.async = true;
+      document.body.appendChild(tag);
+    }
+  }, []);
+
+  const recordHistory = useCallback((video: VideoItem) => {
+    setHistory((prev) => {
+      const filtered = prev.filter((item) => item.id !== video.id);
+      return [{ ...video, addedAt: Date.now() }, ...filtered].slice(0, 30);
+    });
+  }, []);
+
+  const selectVideo = useCallback(
+    (video: VideoItem) => {
+      if (localMediaRef.current) {
+        localMediaRef.current.pause();
+      }
+      setPlaybackMode('youtube');
+      setCurrentVideo(video);
+      setPlayerError(null);
+      setLoopA(null);
+      setLoopB(null);
+      setAbEnabled(false);
+      recordHistory(video);
+    },
+    [recordHistory]
+  );
+
+  const handleNext = useCallback(() => {
+    if (playbackMode === 'local' && localTracks.length > 0 && currentLocal) {
+      const idx = localTracks.findIndex((t) => t.id === currentLocal.id);
+      const nextIdx = shuffle
+        ? Math.floor(Math.random() * localTracks.length)
+        : (idx + 1) % localTracks.length;
+      setCurrentLocal(localTracks[nextIdx]);
+      return;
+    }
+
+    if (queue.length === 0) return;
+    const idx = queue.findIndex((v) => v.id === currentVideo.id);
+    if (shuffle && queue.length > 1) {
+      let randIdx = idx;
+      while (randIdx === idx) {
+        randIdx = Math.floor(Math.random() * queue.length);
+      }
+      selectVideo(queue[randIdx]);
+    } else {
+      const nextIdx = idx === -1 ? 0 : (idx + 1) % queue.length;
+      selectVideo(queue[nextIdx]);
+    }
+  }, [playbackMode, localTracks, currentLocal, queue, currentVideo.id, shuffle, selectVideo]);
+
+  const handlePrev = useCallback(() => {
+    if (playbackMode === 'local' && localTracks.length > 0 && currentLocal) {
+      const idx = localTracks.findIndex((t) => t.id === currentLocal.id);
+      const prevIdx = (idx - 1 + localTracks.length) % localTracks.length;
+      setCurrentLocal(localTracks[prevIdx]);
+      return;
+    }
+
+    if (queue.length === 0) return;
+    const idx = queue.findIndex((v) => v.id === currentVideo.id);
+    const prevIdx = idx <= 0 ? queue.length - 1 : idx - 1;
+    selectVideo(queue[prevIdx]);
+  }, [playbackMode, localTracks, currentLocal, queue, currentVideo.id, selectVideo]);
+
+  // Ref for latest handlers inside YT callbacks
+  const latestRef = useRef({
+    repeatMode,
+    autoSkipError,
+    quality,
+    playbackRate,
+    handleNext,
+  });
+  useEffect(() => {
+    latestRef.current = {
+      repeatMode,
+      autoSkipError,
+      quality,
+      playbackRate,
+      handleNext,
+    };
+  }, [repeatMode, autoSkipError, quality, playbackRate, handleNext]);
+
+  // Initialize / Recreate YouTube player when API ready or host mode changes
+  useEffect(() => {
+    if (!apiReady || playbackMode !== 'youtube' || !ytContainerRef.current) return;
+
+    if (ytPlayerRef.current) {
+      try {
+        ytPlayerRef.current.destroy();
+      } catch {}
+      ytPlayerRef.current = null;
+    }
+
+    ytContainerRef.current.innerHTML = '';
+    const mountDiv = document.createElement('div');
+    ytContainerRef.current.appendChild(mountDiv);
+
+    ytPlayerRef.current = new window.YT.Player(mountDiv, {
+      host: useNoCookie ? 'https://www.youtube-nocookie.com' : 'https://www.youtube.com',
+      videoId: currentVideo.id,
+      width: '100%',
+      height: '100%',
+      playerVars: {
+        autoplay: 1,
+        playsinline: 1,
+        rel: 0,
+        modestbranding: 1,
+        enablejsapi: 1,
+        origin: window.location.origin,
+      },
+      events: {
+        onReady: (e: any) => {
+          setPlayerError(null);
+          e.target.setVolume(volume);
+          if (isMuted) e.target.mute();
+          e.target.setPlaybackRate(latestRef.current.playbackRate);
+          if (latestRef.current.quality !== 'default' && e.target.setPlaybackQuality) {
+            e.target.setPlaybackQuality(latestRef.current.quality);
+          }
+          setDuration(e.target.getDuration() || 0);
+        },
+        onStateChange: (e: any) => {
+          const YTState = window.YT?.PlayerState;
+          if (!YTState) return;
+          if (e.data === YTState.PLAYING) {
+            setIsPlaying(true);
+            setPlayerError(null);
+            setDuration(e.target.getDuration() || 0);
+          } else if (e.data === YTState.PAUSED) {
+            setIsPlaying(false);
+          } else if (e.data === YTState.ENDED) {
+            setIsPlaying(false);
+            if (latestRef.current.repeatMode === 'one') {
+              e.target.seekTo(0, true);
+              e.target.playVideo();
+            } else if (latestRef.current.repeatMode === 'all') {
+              latestRef.current.handleNext();
+            }
+          }
+        },
+        onError: (e: any) => {
+          const code = e.data;
+          let msg = 'Không thể phát trực tiếp video này.';
+          if (code === 2) msg = 'Mã video YouTube không hợp lệ.';
+          else if (code === 5) msg = 'Lỗi trình phát HTML5 trên trình duyệt.';
+          else if (code === 100) msg = 'Video đã bị xóa hoặc đặt ở chế độ riêng tư.';
+          else if (code === 101 || code === 150) {
+            msg =
+              'Chủ sở hữu video tắt quyền phát nhúng ngoài YouTube. Hãy thử đổi máy chủ nhúng trong Cài đặt hoặc mở trực tiếp.';
+          }
+          setPlayerError(msg);
+          setIsPlaying(false);
+          if (latestRef.current.autoSkipError && (code === 100 || code === 101 || code === 150)) {
+            setTimeout(() => {
+              latestRef.current.handleNext();
+            }, 3500);
+          }
+        },
+      },
+    });
+
+    return () => {
+      if (ytPlayerRef.current) {
+        try {
+          ytPlayerRef.current.destroy();
+        } catch {}
+        ytPlayerRef.current = null;
+      }
+    };
+    // Only recreate player when apiReady, playbackMode, or host changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiReady, playbackMode, useNoCookie]);
+
+  // Load new video smoothly without recreating iframe
+  useEffect(() => {
+    if (playbackMode !== 'youtube') return;
+    if (ytPlayerRef.current && typeof ytPlayerRef.current.loadVideoById === 'function') {
+      try {
+        ytPlayerRef.current.loadVideoById({
+          videoId: currentVideo.id,
+          suggestedQuality: quality,
+        });
+      } catch {}
+    }
+  }, [currentVideo.id, playbackMode, quality]);
+
+  // Apply playback rate & volume
+  useEffect(() => {
+    if (playbackMode === 'youtube' && ytPlayerRef.current?.setPlaybackRate) {
+      try {
+        ytPlayerRef.current.setPlaybackRate(playbackRate);
+      } catch {}
+    } else if (playbackMode === 'local' && localMediaRef.current) {
+      localMediaRef.current.playbackRate = playbackRate;
+    }
+  }, [playbackRate, playbackMode]);
+
+  useEffect(() => {
+    if (playbackMode === 'youtube' && ytPlayerRef.current?.setVolume) {
+      try {
+        ytPlayerRef.current.setVolume(volume);
+        if (isMuted) ytPlayerRef.current.mute();
+        else ytPlayerRef.current.unMute();
+      } catch {}
+    } else if (playbackMode === 'local' && localMediaRef.current) {
+      localMediaRef.current.volume = volume / 100;
+      localMediaRef.current.muted = isMuted;
+    }
+  }, [volume, isMuted, playbackMode]);
+
+  // Progress ticker + A-B Loop
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (playbackMode === 'youtube' && ytPlayerRef.current?.getCurrentTime) {
+        try {
+          const t = ytPlayerRef.current.getCurrentTime() || 0;
+          const d = ytPlayerRef.current.getDuration() || 0;
+          setCurrentTime(t);
+          if (d > 0) setDuration(d);
+          if (abEnabled && loopA !== null && loopB !== null && loopB > loopA && t >= loopB) {
+            ytPlayerRef.current.seekTo(loopA, true);
+          }
+        } catch {}
+      } else if (playbackMode === 'local' && localMediaRef.current) {
+        const el = localMediaRef.current;
+        setCurrentTime(el.currentTime || 0);
+        setDuration(el.duration || 0);
+        if (abEnabled && loopA !== null && loopB !== null && loopB > loopA && el.currentTime >= loopB) {
+          el.currentTime = loopA;
+        }
+      }
+    }, 500);
+    return () => clearInterval(timer);
+  }, [playbackMode, abEnabled, loopA, loopB]);
+
+  const togglePlayPause = useCallback(() => {
+    if (playbackMode === 'youtube' && ytPlayerRef.current) {
+      if (isPlaying) ytPlayerRef.current.pauseVideo();
+      else ytPlayerRef.current.playVideo();
+    } else if (playbackMode === 'local' && localMediaRef.current) {
+      if (localMediaRef.current.paused) localMediaRef.current.play();
+      else localMediaRef.current.pause();
+    }
+  }, [playbackMode, isPlaying]);
+
+  const seekTo = useCallback(
+    (sec: number) => {
+      if (playbackMode === 'youtube' && ytPlayerRef.current?.seekTo) {
+        ytPlayerRef.current.seekTo(sec, true);
+        setCurrentTime(sec);
+      } else if (playbackMode === 'local' && localMediaRef.current) {
+        localMediaRef.current.currentTime = sec;
+        setCurrentTime(sec);
+      }
+    },
+    [playbackMode]
+  );
+
+  // Sleep timer countdown
+  useEffect(() => {
+    if (sleepSeconds <= 0) return;
+    const interval = setInterval(() => {
+      setSleepSeconds((prev) => {
+        if (prev <= 1) {
+          if (ytPlayerRef.current?.pauseVideo) ytPlayerRef.current.pauseVideo();
+          if (localMediaRef.current) localMediaRef.current.pause();
+          setIsPlaying(false);
+          notify('⏰ Đã hết giờ hẹn, MyTube tự động tạm dừng phát nhạc.');
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [sleepSeconds, notify]);
+
+  // Media Session API for background/lockscreen controls
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      const title =
+        playbackMode === 'youtube'
+          ? currentVideo.title
+          : currentLocal?.name || 'Nhạc ngoại tuyến';
+      const artist =
+        playbackMode === 'youtube'
+          ? `${currentVideo.author} • MyTube by Mr. Trần Thành`
+          : 'Tệp cá nhân • MyTube by Mr. Trần Thành';
+      const artwork =
+        playbackMode === 'youtube'
+          ? [{ src: currentVideo.thumbnail, sizes: '480x360', type: 'image/jpeg' }]
+          : [];
+
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title,
+        artist,
+        album: 'MyTube - Trần Phạm Thành',
+        artwork,
+      });
+
+      navigator.mediaSession.setActionHandler('play', () => togglePlayPause());
+      navigator.mediaSession.setActionHandler('pause', () => togglePlayPause());
+      navigator.mediaSession.setActionHandler('nexttrack', () => handleNext());
+      navigator.mediaSession.setActionHandler('previoustrack', () => handlePrev());
+    } catch {}
+  }, [playbackMode, currentVideo, currentLocal, togglePlayPause, handleNext, handlePrev]);
+
+  // Add YouTube URL
+  const handleAddUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = extractYouTubeId(urlInput);
+    if (!id) {
+      notify('Link YouTube chưa đúng định dạng. Hỗ trợ watch, youtu.be, shorts, live hoặc mã 11 ký tự.');
+      return;
+    }
+
+    setIsAdding(true);
+    let title = `Video YouTube (${id})`;
+    let author = 'YouTube';
+    try {
+      const res = await fetch(
+        `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${id}&format=json`
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (data.title) title = data.title;
+        if (data.author_name) author = data.author_name;
+      }
+    } catch {
+      // Keep fallback metadata
+    }
+
+    const newItem: VideoItem = {
+      id,
+      title,
+      author,
+      thumbnail: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`,
+      addedAt: Date.now(),
+    };
+
+    setQueue((prev) => {
+      const exists = prev.some((v) => v.id === id);
+      return exists ? prev : [newItem, ...prev];
+    });
+    selectVideo(newItem);
+    setUrlInput('');
+    setIsAdding(false);
+    notify(`Đã thêm và phát: ${title}`);
+  };
+
+  // Toggle favorite
+  const isFav = favorites.some((f) => f.id === currentVideo.id);
+  const toggleFavorite = (video: VideoItem) => {
+    setFavorites((prev) => {
+      const exists = prev.some((v) => v.id === video.id);
+      if (exists) {
+        notify('Đã bỏ khỏi danh sách Yêu thích');
+        return prev.filter((v) => v.id !== video.id);
+      }
+      notify('Đã lưu vào Yêu thích ❤️');
+      return [video, ...prev];
+    });
+  };
+
+  // Local media upload (for offline listening/viewing)
+  const handleLocalFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    const added: LocalTrack[] = Array.from(files).map((file) => ({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      name: file.name,
+      url: URL.createObjectURL(file),
+      type: file.type.startsWith('video/') ? 'video' : 'audio',
+    }));
+
+    setLocalTracks((prev) => [...added, ...prev]);
+    if (ytPlayerRef.current?.pauseVideo) ytPlayerRef.current.pauseVideo();
+    setPlaybackMode('local');
+    setCurrentLocal(added[0]);
+    setActiveTab('local');
+    notify(`Đã mở ${added.length} tệp ngoại tuyến trên máy`);
+    e.target.value = '';
+  };
+
+  // Timestamp Notes
+  const handleAddNote = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!noteText.trim()) return;
+    const newNote: TimestampNote = {
+      id: `${Date.now()}`,
+      videoId: currentVideo.id,
+      videoTitle: currentVideo.title,
+      time: Math.floor(currentTime),
+      text: noteText.trim(),
+    };
+    setNotes((prev) => [newNote, ...prev]);
+    setNoteText('');
+    notify(`Đã ghim ghi chú tại ${formatTime(currentTime)}`);
+  };
+
+  // Export & Import JSON backup
+  const handleExportBackup = () => {
+    const payload = {
+      app: 'MyTube by Mr. Trần Thành',
+      author: 'Trần Phạm Thành',
+      exportedAt: new Date().toISOString(),
+      queue,
+      favorites,
+      notes,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `MyTube-Backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify('Đã xuất tệp sao lưu danh sách phát (.json)');
+  };
+
+  const handleImportBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const data = JSON.parse(String(reader.result));
+        if (Array.isArray(data.queue) && data.queue.length > 0) setQueue(data.queue);
+        if (Array.isArray(data.favorites)) setFavorites(data.favorites);
+        if (Array.isArray(data.notes)) setNotes(data.notes);
+        notify('Khôi phục danh sách phát thành công!');
+      } catch {
+        notify('Tệp sao lưu không hợp lệ.');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  // Search helper on YouTube
+  const handleYouTubeSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!searchKeyword.trim()) return;
+    const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(
+      searchKeyword.trim()
+    )}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  const cycleRepeat = () => {
+    setRepeatMode((prev) => (prev === 'off' ? 'all' : prev === 'all' ? 'one' : 'off'));
+  };
+
+  return (
+    <div
+      className={`min-h-screen transition-all duration-500 ${theme.textClass} selection:bg-rose-500/30`}
+      style={theme.bgStyle}
+    >
+      <style>{`
+        @keyframes liquidPulse {
+          0%, 100% { transform: scale(1) translate(0px, 0px); }
+          50% { transform: scale(1.06) translate(10px, -8px); }
+        }
+        .liquid-orb {
+          animation: liquidPulse 14s ease-in-out infinite;
+        }
+        input[type="range"] {
+          accent-color: #f43f5e;
+        }
+      `}</style>
+
+      {/* Subtle Ambient Orbs for Liquid Glass */}
+      {themeId === 'liquid-glass' && (
+        <div className="pointer-events-none fixed inset-0 overflow-hidden z-0">
+          <div className="liquid-orb absolute -top-24 -left-24 w-80 h-80 rounded-full bg-cyan-400/25 blur-3xl" />
+          <div
+            className="liquid-orb absolute bottom-0 right-0 w-96 h-96 rounded-full bg-fuchsia-500/20 blur-3xl"
+            style={{ animationDelay: '3s' }}
+          />
+        </div>
+      )}
+
+      {/* AMOLED Audio / Screen Dimmer Overlay */}
+      {audioDimMode && (
+        <div className="fixed inset-0 z-50 bg-black text-zinc-100 flex flex-col items-center justify-between p-8">
+          <div className="text-center mt-6">
+            <p className="text-xs uppercase tracking-[0.25em] text-zinc-500">
+              Chế độ nghe nhạc nền • Tiết kiệm pin
+            </p>
+            <h2 className="text-lg font-semibold mt-2 text-zinc-200">
+              MyTube by Mr. Trần Thành
+            </h2>
+          </div>
+
+          <div className="flex flex-col items-center text-center max-w-md w-full gap-5">
+            <div className="w-24 h-24 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center shadow-lg">
+              <Music className="w-10 h-10 text-rose-500 animate-pulse" />
+            </div>
+            <div>
+              <p className="font-medium text-base line-clamp-2">
+                {playbackMode === 'youtube'
+                  ? currentVideo.title
+                  : currentLocal?.name || 'Đang phát ngoại tuyến'}
+              </p>
+              <p className="text-xs text-zinc-500 mt-1">
+                {formatTime(currentTime)} / {formatTime(duration)}
+                {sleepSeconds > 0 && ` • Hẹn tắt: ${formatTime(sleepSeconds)}`}
+              </p>
+            </div>
+            <div className="flex items-center gap-6">
+              <button
+                onClick={handlePrev}
+                className="p-3 rounded-full bg-zinc-900 hover:bg-zinc-800 transition"
+                title="Bài trước"
+              >
+                <SkipBack className="w-5 h-5" />
+              </button>
+              <button
+                onClick={togglePlayPause}
+                className="p-4 rounded-full bg-rose-600 hover:bg-rose-500 text-white transition"
+                title="Phát / Tạm dừng"
+              >
+                {isPlaying ? <Pause className="w-6 h-6" /> : <Play className="w-6 h-6" />}
+              </button>
+              <button
+                onClick={handleNext}
+                className="p-3 rounded-full bg-zinc-900 hover:bg-zinc-800 transition"
+                title="Bài tiếp"
+              >
+                <SkipForward className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
+          <button
+            onClick={() => setAudioDimMode(false)}
+            className="mb-4 px-5 py-2.5 rounded-full bg-zinc-900 border border-zinc-700 text-sm text-zinc-300 hover:text-white transition"
+          >
+            Chạm để mở sáng màn hình
+          </button>
+        </div>
+      )}
+
+      {/* Toast Notification */}
+      {toast && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-zinc-900/95 text-white text-sm border border-white/15 shadow-xl flex items-center gap-2 max-w-[92vw]">
+          <Sparkles className="w-4 h-4 text-rose-400 shrink-0" />
+          <span className="truncate">{toast}</span>
+        </div>
+      )}
+
+      {/* Top Header Bar */}
+      <header
+        className={`sticky top-0 z-30 border-b ${theme.borderClass} backdrop-blur-xl`}
+        style={{
+          background:
+            themeId === 'light'
+              ? 'rgba(255,255,255,0.82)'
+              : themeId === 'terracotta'
+              ? 'rgba(36,19,13,0.82)'
+              : 'rgba(10,12,20,0.68)',
+        }}
+      >
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-rose-500 to-orange-500 flex items-center justify-center shadow-md shrink-0">
+              <Play className="w-5 h-5 text-white fill-white ml-0.5" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="font-bold text-base sm:text-lg tracking-tight truncate">
+                MyTube by Mr. Trần Thành
+              </h1>
+              <p className={`text-[11px] truncate ${theme.mutedClass}`}>
+                Tác giả: Trần Phạm Thành • Trình phát thông minh
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {sleepSeconds > 0 && (
+              <span className="hidden sm:inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
+                <Timer className="w-3.5 h-3.5" />
+                {formatTime(sleepSeconds)}
+              </span>
+            )}
+            <button
+              onClick={() => setAudioDimMode(true)}
+              className={`px-3 py-2 rounded-xl text-xs sm:text-sm font-medium flex items-center gap-1.5 transition ${theme.cardClass}`}
+              style={theme.cardStyle}
+              title="Chế độ nghe nhạc tối màn hình"
+            >
+              <EyeOff className="w-4 h-4" />
+              <span className="hidden md:inline">Nghe nhạc nền</span>
+            </button>
+            <button
+              onClick={() => setShowSettings(true)}
+              className={`p-2 sm:px-3 sm:py-2 rounded-xl text-sm font-medium flex items-center gap-1.5 transition ${theme.accentBg}`}
+              title="Cài đặt chất lượng & chủ đề"
+            >
+              <Settings className="w-4 h-4" />
+              <span className="hidden sm:inline">Cài đặt</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="relative z-10 max-w-7xl mx-auto px-3 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* Left Column: Search/URL + Video Player + Controls + Utilities */}
+        <section className="lg:col-span-8 flex flex-col gap-4">
+          {/* Smart URL Input + Quick Search Bar */}
+          <div
+            className={`rounded-2xl p-3 sm:p-4 flex flex-col gap-3 ${theme.cardClass}`}
+            style={theme.cardStyle}
+          >
+            <form onSubmit={handleAddUrl} className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1">
+                <Link2
+                  className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 ${theme.mutedClass}`}
+                />
+                <input
+                  type="text"
+                  value={urlInput}
+                  onChange={(e) => setUrlInput(e.target.value)}
+                  placeholder="Dán link YouTube (Watch, Shorts, Live, youtu.be) hoặc mã video..."
+                  className={`w-full pl-10 pr-3 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 focus:ring-rose-500/60 ${theme.inputClass}`}
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={isAdding}
+                className={`px-4 py-2.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 transition shrink-0 ${theme.accentBg}`}
+              >
+                {isAdding ? (
+                  <RefreshCw className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Plus className="w-4 h-4" />
+                )}
+                Phát ngay
+              </button>
+            </form>
+
+            <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center justify-between">
+              <form onSubmit={handleYouTubeSearch} className="flex flex-1 gap-2">
+                <div className="relative flex-1">
+                  <Search
+                    className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 ${theme.mutedClass}`}
+                  />
+                  <input
+                    type="text"
+                    value={searchKeyword}
+                    onChange={(e) => setSearchKeyword(e.target.value)}
+                    placeholder="Tìm nhanh trên YouTube rồi copy link dán vào trên..."
+                    className={`w-full pl-9 pr-3 py-2 rounded-xl border text-xs sm:text-sm focus:outline-none ${theme.inputClass}`}
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className={`px-3 py-2 rounded-xl text-xs font-medium border transition ${theme.borderClass} hover:opacity-85`}
+                >
+                  Tìm YT
+                </button>
+              </form>
+
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                className={`px-3 py-2 rounded-xl text-xs font-medium border flex items-center justify-center gap-1.5 transition ${theme.borderClass} hover:opacity-85`}
+                title="Mở nhạc MP3 / Video MP4 có sẵn trên máy"
+              >
+                <FolderOpen className="w-4 h-4" />
+                Mở file ngoại tuyến
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="audio/*,video/*"
+                multiple
+                onChange={handleLocalFiles}
+                className="hidden"
+              />
+            </div>
+          </div>
+
+          {/* Player Frame */}
+          <div
+            className={`rounded-2xl overflow-hidden ${theme.cardClass}`}
+            style={theme.cardStyle}
+          >
+            <div className="relative aspect-video w-full bg-black">
+              {playbackMode === 'youtube' ? (
+                <>
+                  <div ref={ytContainerRef} className="w-full h-full" />
+                  {playerError && (
+                    <div className="absolute inset-0 bg-black/90 flex flex-col items-center justify-center p-6 text-center gap-3">
+                      <AlertCircle className="w-10 h-10 text-amber-400" />
+                      <p className="text-sm text-zinc-200 max-w-md">{playerError}</p>
+                      <div className="flex flex-wrap justify-center gap-2 mt-1">
+                        <button
+                          onClick={() => {
+                            setUseNoCookie((v) => !v);
+                            setPlayerError(null);
+                          }}
+                          className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-medium"
+                        >
+                          Đổi máy chủ nhúng ({useNoCookie ? 'YouTube chuẩn' : 'NoCookie'})
+                        </button>
+                        <a
+                          href={`https://www.youtube.com/watch?v=${currentVideo.id}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-medium inline-flex items-center gap-1.5"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          Mở trên YouTube
+                        </a>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : currentLocal ? (
+                <div className="w-full h-full flex flex-col items-center justify-center relative bg-zinc-950">
+                  <video
+                    ref={localMediaRef}
+                    src={currentLocal.url}
+                    controls
+                    autoPlay
+                    onPlay={() => setIsPlaying(true)}
+                    onPause={() => setIsPlaying(false)}
+                    onEnded={() => {
+                      if (repeatMode === 'one' && localMediaRef.current) {
+                        localMediaRef.current.currentTime = 0;
+                        localMediaRef.current.play();
+                      } else if (repeatMode === 'all') {
+                        handleNext();
+                      }
+                    }}
+                    className={
+                      currentLocal.type === 'video'
+                        ? 'w-full h-full object-contain'
+                        : 'w-full absolute bottom-0'
+                    }
+                  />
+                  {currentLocal.type === 'audio' && (
+                    <div className="flex flex-col items-center gap-3 text-center px-6 pb-10">
+                      <div className="w-20 h-20 rounded-full bg-rose-500/20 border border-rose-400/40 flex items-center justify-center">
+                        <Music className="w-9 h-9 text-rose-400" />
+                      </div>
+                      <p className="text-white font-semibold text-base line-clamp-2">
+                        {currentLocal.name}
+                      </p>
+                      <span className="text-xs text-zinc-400">
+                        Đang phát tệp ngoại tuyến trên thiết bị
+                      </span>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-zinc-400 text-sm">
+                  Chưa chọn tệp ngoại tuyến
+                </div>
+              )}
+            </div>
+
+            {/* Now Playing Metadata & Custom Controls */}
+            <div className="p-4 flex flex-col gap-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-400">
+                      {playbackMode === 'youtube' ? 'YouTube' : 'Ngoại tuyến'}
+                    </span>
+                    <span className={`text-xs ${theme.mutedClass}`}>
+                      Chất lượng: {QUALITY_OPTIONS.find((q) => q.value === quality)?.label}
+                    </span>
+                  </div>
+                  <h2 className="font-bold text-base sm:text-lg mt-1 line-clamp-2">
+                    {playbackMode === 'youtube'
+                      ? currentVideo.title
+                      : currentLocal?.name || 'Chưa có bài phát'}
+                  </h2>
+                  <p className={`text-xs mt-0.5 ${theme.mutedClass}`}>
+                    {playbackMode === 'youtube' ? currentVideo.author : 'Thư viện trên máy'}
+                  </p>
+                </div>
+
+                {playbackMode === 'youtube' && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      onClick={() => toggleFavorite(currentVideo)}
+                      className={`p-2 rounded-xl border transition ${theme.borderClass} ${
+                        isFav ? 'text-rose-500 bg-rose-500/15' : ''
+                      }`}
+                      title="Yêu thích"
+                    >
+                      <Heart className={`w-4 h-4 ${isFav ? 'fill-rose-500' : ''}`} />
+                    </button>
+                    <a
+                      href={`https://www.youtube.com/watch?v=${currentVideo.id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className={`p-2 rounded-xl border transition ${theme.borderClass}`}
+                      title="Mở gốc trên YouTube"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                    </a>
+                  </div>
+                )}
+              </div>
+
+              {/* Seek Bar */}
+              <div className="flex items-center gap-2.5">
+                <span className={`text-xs font-mono w-12 ${theme.mutedClass}`}>
+                  {formatTime(currentTime)}
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(duration, 1)}
+                  value={Math.min(currentTime, duration || 1)}
+                  onChange={(e) => seekTo(Number(e.target.value))}
+                  className="flex-1 h-1.5 cursor-pointer"
+                />
+                <span className={`text-xs font-mono w-12 text-right ${theme.mutedClass}`}>
+                  {formatTime(duration)}
+                </span>
+              </div>
+
+              {/* Transport & Volume */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setShuffle((s) => !s)}
+                    className={`p-2 rounded-xl border transition ${theme.borderClass} ${
+                      shuffle ? theme.accentText : theme.mutedClass
+                    }`}
+                    title="Phát ngẫu nhiên"
+                  >
+                    <Shuffle className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={handlePrev}
+                    className={`p-2 rounded-xl border transition ${theme.borderClass}`}
+                    title="Bài trước"
+                  >
+                    <SkipBack className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={togglePlayPause}
+                    className={`px-4 py-2 rounded-xl font-semibold flex items-center gap-1.5 transition ${theme.accentBg}`}
+                  >
+                    {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                    <span className="text-xs sm:text-sm">
+                      {isPlaying ? 'Tạm dừng' : 'Phát'}
+                    </span>
+                  </button>
+                  <button
+                    onClick={handleNext}
+                    className={`p-2 rounded-xl border transition ${theme.borderClass}`}
+                    title="Bài tiếp theo"
+                  >
+                    <SkipForward className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={cycleRepeat}
+                    className={`p-2 rounded-xl border transition ${theme.borderClass} ${
+                      repeatMode !== 'off' ? theme.accentText : theme.mutedClass
+                    }`}
+                    title={`Lặp lại: ${repeatMode}`}
+                  >
+                    {repeatMode === 'one' ? (
+                      <Repeat1 className="w-4 h-4" />
+                    ) : (
+                      <Repeat className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+
+                {/* Volume */}
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setIsMuted((m) => !m)}
+                    className={`p-1.5 rounded-lg ${theme.mutedClass}`}
+                  >
+                    {isMuted || volume === 0 ? (
+                      <VolumeX className="w-4 h-4" />
+                    ) : (
+                      <Volume2 className="w-4 h-4" />
+                    )}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={isMuted ? 0 : volume}
+                    onChange={(e) => {
+                      setVolume(Number(e.target.value));
+                      if (isMuted) setIsMuted(false);
+                    }}
+                    className="w-24 h-1.5 cursor-pointer"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Cool Utilities Strip: Speed, Sleep Timer, A-B Loop */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {/* Playback Speed */}
+            <div
+              className={`rounded-2xl p-3.5 flex flex-col gap-2 ${theme.cardClass}`}
+              style={theme.cardStyle}
+            >
+              <div className="flex items-center justify-between text-xs font-semibold">
+                <span className="flex items-center gap-1.5">
+                  <Gauge className="w-4 h-4 text-rose-400" />
+                  Tốc độ phát
+                </span>
+                <span className={theme.accentText}>{playbackRate}x</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => (
+                  <button
+                    key={rate}
+                    onClick={() => setPlaybackRate(rate)}
+                    className={`px-2 py-1 rounded-lg text-xs border transition ${
+                      playbackRate === rate
+                        ? theme.accentBg
+                        : `${theme.borderClass} ${theme.mutedClass}`
+                    }`}
+                  >
+                    {rate}x
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Sleep Timer */}
+            <div
+              className={`rounded-2xl p-3.5 flex flex-col gap-2 ${theme.cardClass}`}
+              style={theme.cardStyle}
+            >
+              <div className="flex items-center justify-between text-xs font-semibold">
+                <span className="flex items-center gap-1.5">
+                  <Timer className="w-4 h-4 text-amber-400" />
+                  Hẹn giờ tắt nhạc
+                </span>
+                <span className="text-amber-400 font-mono">
+                  {sleepSeconds > 0 ? formatTime(sleepSeconds) : 'Tắt'}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[15, 30, 45, 60].map((min) => (
+                  <button
+                    key={min}
+                    onClick={() => {
+                      setSleepSeconds(min * 60);
+                      notify(`Hẹn tắt nhạc sau ${min} phút`);
+                    }}
+                    className={`px-2 py-1 rounded-lg text-xs border transition ${theme.borderClass} hover:opacity-80`}
+                  >
+                    {min}p
+                  </button>
+                ))}
+                {sleepSeconds > 0 && (
+                  <button
+                    onClick={() => setSleepSeconds(0)}
+                    className="px-2 py-1 rounded-lg text-xs bg-rose-500/20 text-rose-400"
+                  >
+                    Hủy
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* A-B Loop */}
+            <div
+              className={`rounded-2xl p-3.5 flex flex-col gap-2 ${theme.cardClass}`}
+              style={theme.cardStyle}
+            >
+              <div className="flex items-center justify-between text-xs font-semibold">
+                <span className="flex items-center gap-1.5">
+                  <Repeat className="w-4 h-4 text-cyan-400" />
+                  Lặp đoạn A - B
+                </span>
+                <span className={abEnabled ? 'text-cyan-400' : theme.mutedClass}>
+                  {abEnabled ? 'Đang bật' : 'Tắt'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    setLoopA(Math.floor(currentTime));
+                    notify(`Đặt điểm A tại ${formatTime(currentTime)}`);
+                  }}
+                  className={`flex-1 py-1 rounded-lg text-xs border ${theme.borderClass}`}
+                >
+                  A: {loopA !== null ? formatTime(loopA) : '--:--'}
+                </button>
+                <button
+                  onClick={() => {
+                    setLoopB(Math.floor(currentTime));
+                    if (loopA !== null && currentTime > loopA) setAbEnabled(true);
+                    notify(`Đặt điểm B tại ${formatTime(currentTime)}`);
+                  }}
+                  className={`flex-1 py-1 rounded-lg text-xs border ${theme.borderClass}`}
+                >
+                  B: {loopB !== null ? formatTime(loopB) : '--:--'}
+                </button>
+                <button
+                  onClick={() => {
+                    if (abEnabled) {
+                      setAbEnabled(false);
+                      setLoopA(null);
+                      setLoopB(null);
+                    } else if (loopA !== null && loopB !== null && loopB > loopA) {
+                      setAbEnabled(true);
+                    } else {
+                      notify('Hãy chọn điểm A nhỏ hơn điểm B');
+                    }
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium ${
+                    abEnabled ? 'bg-cyan-500 text-black' : theme.accentBg
+                  }`}
+                >
+                  {abEnabled ? 'Xóa' : 'Bật'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Right Column: Queue / Favorites / History / Local / Notes */}
+        <aside className="lg:col-span-4 flex flex-col gap-4">
+          <div
+            className={`rounded-2xl p-3.5 flex flex-col gap-3 h-full ${theme.cardClass}`}
+            style={theme.cardStyle}
+          >
+            {/* Tabs */}
+            <div className="grid grid-cols-5 gap-1">
+              {(
+                [
+                  { id: 'queue', icon: ListMusic, label: 'Phát' },
+                  { id: 'favorites', icon: Heart, label: 'Thích' },
+                  { id: 'history', icon: History, label: 'Lịch sử' },
+                  { id: 'local', icon: FolderOpen, label: 'Máy' },
+                  { id: 'notes', icon: Bookmark, label: 'Ghim' },
+                ] as const
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`py-2 px-1 rounded-xl flex flex-col items-center gap-1 text-[11px] font-medium transition ${
+                      active ? theme.accentBg : `${theme.mutedClass} hover:opacity-85`
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Tab Contents */}
+            <div className="flex-1 overflow-y-auto max-h-[540px] pr-1 space-y-2">
+              {activeTab === 'queue' && (
+                <>
+                  {queue.map((item) => {
+                    const active =
+                      playbackMode === 'youtube' && currentVideo.id === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`p-2 rounded-xl border flex items-center gap-2.5 cursor-pointer transition ${
+                          active
+                            ? 'border-rose-500 bg-rose-500/15'
+                            : `${theme.borderClass} hover:bg-white/5`
+                        }`}
+                        onClick={() => selectVideo(item)}
+                      >
+                        <img
+                          src={item.thumbnail}
+                          alt={item.title}
+                          className="w-20 h-12 rounded-lg object-cover shrink-0 bg-black"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold line-clamp-2">{item.title}</p>
+                          <p className={`text-[11px] truncate ${theme.mutedClass}`}>
+                            {item.author}
+                          </p>
+                        </div>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setQueue((prev) => prev.filter((v) => v.id !== item.id));
+                          }}
+                          className={`p-1.5 rounded-lg hover:text-rose-400 ${theme.mutedClass}`}
+                          title="Xóa khỏi hàng đợi"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {queue.length === 0 && (
+                    <p className={`text-center text-xs py-10 ${theme.mutedClass}`}>
+                      Hàng đợi trống. Dán link YouTube phía trên để thêm bài hát hoặc video.
+                    </p>
+                  )}
+                </>
+              )}
+
+              {activeTab === 'favorites' && (
+                <>
+                  {favorites.map((item) => (
+                    <div
+                      key={item.id}
+                      onClick={() => selectVideo(item)}
+                      className={`p-2 rounded-xl border flex items-center gap-2.5 cursor-pointer transition ${theme.borderClass} hover:bg-white/5`}
+                    >
+                      <img
+                        src={item.thumbnail}
+                        alt={item.title}
+                        className="w-20 h-12 rounded-lg object-cover shrink-0 bg-black"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold line-clamp-2">{item.title}</p>
+                        <p className={`text-[11px] truncate ${theme.mutedClass}`}>
+                          {item.author}
+                        </p>
+                      </div>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleFavorite(item);
+                        }}
+                        className="p-1.5 text-rose-500"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                  {favorites.length === 0 && (
+                    <p className={`text-center text-xs py-10 ${theme.mutedClass}`}>
+                      Chưa có video yêu thích. Nhấn biểu tượng trái tim để lưu.
+                    </p>
+                  )}
+                </>
+              )}
+
+              {activeTab === 'history' && (
+                <>
+                  {history.length > 0 && (
+                    <div className="flex justify-end">
+                      <button
+                        onClick={() => setHistory([])}
+                        className="text-[11px] text-rose-400 hover:underline"
+                      >
+                        Xóa lịch sử
+                      </button>
+                    </div>
+                  )}
+                  {history.map((item) => (
+                    <div
+                      key={`${item.id}-${item.addedAt}`}
+                      onClick={() => selectVideo(item)}
+                      className={`p-2 rounded-xl border flex items-center gap-2.5 cursor-pointer transition ${theme.borderClass} hover:bg-white/5`}
+                    >
+                      <img
+                        src={item.thumbnail}
+                        alt={item.title}
+                        className="w-16 h-10 rounded-lg object-cover shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold line-clamp-1">{item.title}</p>
+                        <p className={`text-[11px] ${theme.mutedClass}`}>{item.author}</p>
+                      </div>
+                    </div>
+                  ))}
+                  {history.length === 0 && (
+                    <p className={`text-center text-xs py-10 ${theme.mutedClass}`}>
+                      Lịch sử phát sẽ tự động lưu tại đây.
+                    </p>
+                  )}
+                </>
+              )}
+
+              {activeTab === 'local' && (
+                <div className="space-y-2">
+                  <button
+                    onClick={() => fileInputRef.current?.click()}
+                    className={`w-full py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 ${theme.accentBg}`}
+                  >
+                    <Upload className="w-4 h-4" />
+                    Chọn MP3 / MP4 từ thiết bị
+                  </button>
+                  {localTracks.map((track) => (
+                    <div
+                      key={track.id}
+                      onClick={() => {
+                        if (ytPlayerRef.current?.pauseVideo) ytPlayerRef.current.pauseVideo();
+                        setPlaybackMode('local');
+                        setCurrentLocal(track);
+                      }}
+                      className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 cursor-pointer ${
+                        playbackMode === 'local' && currentLocal?.id === track.id
+                          ? 'border-rose-500 bg-rose-500/15'
+                          : theme.borderClass
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {track.type === 'video' ? (
+                          <Tv className="w-4 h-4 text-rose-400 shrink-0" />
+                        ) : (
+                          <Music className="w-4 h-4 text-cyan-400 shrink-0" />
+                        )}
+                        <span className="text-xs truncate">{track.name}</span>
+                      </div>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          URL.revokeObjectURL(track.url);
+                          setLocalTracks((prev) => prev.filter((t) => t.id !== track.id));
+                        }}
+                        className={`p-1 hover:text-rose-400 ${theme.mutedClass}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                  {localTracks.length === 0 && (
+                    <p className={`text-center text-xs py-6 ${theme.mutedClass}`}>
+                      Nghe nhạc ngoại tuyến không cần mạng bằng cách mở file âm thanh/video cá nhân.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {activeTab === 'notes' && (
+                <div className="space-y-3">
+                  <form onSubmit={handleAddNote} className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={noteText}
+                      onChange={(e) => setNoteText(e.target.value)}
+                      placeholder={`Ghi chú tại ${formatTime(currentTime)}...`}
+                      className={`flex-1 px-3 py-2 rounded-xl border text-xs focus:outline-none ${theme.inputClass}`}
+                    />
+                    <button
+                      type="submit"
+                      className={`px-3 py-2 rounded-xl text-xs font-semibold ${theme.accentBg}`}
+                    >
+                      Ghim
+                    </button>
+                  </form>
+                  {notes.map((n) => (
+                    <div
+                      key={n.id}
+                      className={`p-2.5 rounded-xl border flex flex-col gap-1 ${theme.borderClass}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          onClick={() => {
+                            if (currentVideo.id !== n.videoId) {
+                              const found =
+                                queue.find((v) => v.id === n.videoId) || {
+                                  id: n.videoId,
+                                  title: n.videoTitle,
+                                  author: 'YouTube',
+                                  thumbnail: `https://i.ytimg.com/vi/${n.videoId}/hqdefault.jpg`,
+                                  addedAt: Date.now(),
+                                };
+                              selectVideo(found);
+                              setTimeout(() => seekTo(n.time), 1200);
+                            } else {
+                              seekTo(n.time);
+                            }
+                          }}
+                          className="text-xs font-mono font-semibold text-rose-400 hover:underline flex items-center gap-1"
+                        >
+                          <Clock className="w-3 h-3" />
+                          {formatTime(n.time)}
+                        </button>
+                        <button
+                          onClick={() =>
+                            setNotes((prev) => prev.filter((item) => item.id !== n.id))
+                          }
+                          className={`hover:text-rose-400 ${theme.mutedClass}`}
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <p className="text-xs">{n.text}</p>
+                      <p className={`text-[10px] truncate ${theme.mutedClass}`}>
+                        {n.videoTitle}
+                      </p>
+                    </div>
+                  ))}
+                  {notes.length === 0 && (
+                    <p className={`text-center text-xs py-6 ${theme.mutedClass}`}>
+                      Ghim các đoạn nhạc hay hoặc bài học quan trọng theo đúng giây đang phát.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Backup / Restore Footer inside Sidebar */}
+            <div className={`pt-3 border-t ${theme.borderClass} flex items-center gap-2`}>
+              <button
+                onClick={handleExportBackup}
+                className={`flex-1 py-2 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 ${theme.borderClass} hover:opacity-85`}
+              >
+                <Download className="w-3.5 h-3.5" />
+                Xuất DS (.json)
+              </button>
+              <button
+                onClick={() => importInputRef.current?.click()}
+                className={`flex-1 py-2 rounded-xl border text-xs font-medium flex items-center justify-center gap-1.5 ${theme.borderClass} hover:opacity-85`}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Nhập DS
+              </button>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".json"
+                onChange={handleImportBackup}
+                className="hidden"
+              />
+            </div>
+          </div>
+        </aside>
+      </main>
+
+      {/* Footer Attribution */}
+      <footer className={`relative z-10 py-5 text-center text-xs ${theme.mutedClass}`}>
+        <p>
+          <strong>MyTube</strong> • Phát triển bởi <strong>Trần Phạm Thành</strong> (MyTube by Mr. Trần Thành)
+        </p>
+      </footer>
+
+      {/* Settings Modal */}
+      {showSettings && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div
+            className={`w-full max-w-lg rounded-3xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto space-y-5 ${theme.cardClass}`}
+            style={
+              themeId === 'liquid-glass'
+                ? {
+                    background: 'rgba(18, 22, 42, 0.78)',
+                    backdropFilter: 'blur(28px) saturate(190%)',
+                    border: '1px solid rgba(255,255,255,0.28)',
+                  }
+                : undefined
+            }
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Settings className="w-5 h-5 text-rose-400" />
+                <h3 className="font-bold text-lg">Cài đặt MyTube</h3>
+              </div>
+              <button
+                onClick={() => setShowSettings(false)}
+                className="p-1.5 rounded-full hover:bg-white/10"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Theme Selector */}
+            <div className="space-y-2.5">
+              <label className="text-sm font-semibold flex items-center gap-2">
+                <Palette className="w-4 h-4 text-rose-400" />
+                Chủ đề giao diện
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {(Object.keys(THEMES) as ThemeId[]).map((id) => {
+                  const t = THEMES[id];
+                  const selected = themeId === id;
+                  return (
+                    <button
+                      key={id}
+                      onClick={() => {
+                        setThemeId(id);
+                        notify(`Đã đổi chủ đề: ${t.name}`);
+                      }}
+                      className={`p-3 rounded-2xl border text-left flex items-center gap-3 transition ${
+                        selected
+                          ? 'border-rose-500 ring-2 ring-rose-500/30'
+                          : theme.borderClass
+                      }`}
+                    >
+                      <span
+                        className="w-9 h-9 rounded-xl shrink-0 border border-white/25 shadow-inner"
+                        style={{ background: t.swatch }}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold truncate">{t.name}</p>
+                        <p className={`text-[11px] line-clamp-1 ${theme.mutedClass}`}>
+                          {t.desc}
+                        </p>
+                      </div>
+                      {selected && <Check className="w-4 h-4 text-rose-400 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Quality Selector */}
+            <div className="space-y-2">
+              <label className="text-sm font-semibold flex items-center gap-2">
+                <Tv className="w-4 h-4 text-rose-400" />
+                Chất lượng video ưu tiên
+              </label>
+              <select
+                value={quality}
+                onChange={(e) => {
+                  const q = e.target.value as QualityId;
+                  setQuality(q);
+                  if (ytPlayerRef.current?.setPlaybackQuality) {
+                    ytPlayerRef.current.setPlaybackQuality(q);
+                  }
+                  notify('Đã cập nhật chất lượng ưu tiên');
+                }}
+                className={`w-full px-3.5 py-2.5 rounded-xl border text-sm focus:outline-none ${theme.inputClass}`}
+              >
+                {QUALITY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value} className="bg-zinc-900 text-white">
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <p className={`text-[11px] ${theme.mutedClass}`}>
+                Lưu ý: Trình phát YouTube có thể tự điều chỉnh độ phân giải theo tốc độ mạng thực tế.
+              </p>
+            </div>
+
+            {/* Playback Fix Toggles */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-medium">Chế độ nhúng tối ưu (NoCookie)</p>
+                  <p className={`text-xs ${theme.mutedClass}`}>
+                    Tắt nếu gặp video yêu cầu máy chủ youtube.com tiêu chuẩn
+                  </p>
+                </div>
+                <button
+                  onClick={() => setUseNoCookie((v) => !v)}
+                  className={`w-12 h-6 rounded-full transition p-0.5 ${
+                    useNoCookie ? 'bg-rose-600' : 'bg-zinc-600'
+                  }`}
+                >
+                  <div
+                    className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                      useNoCookie ? 'translate-x-6' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-medium">Tự bỏ qua bài lỗi phát nhúng</p>
+                  <p className={`text-xs ${theme.mutedClass}`}>
+                    Tự chuyển sang bài kế tiếp sau 3,5 giây nếu chủ kênh khóa nhúng
+                  </p>
+                </div>
+                <button
+                  onClick={() => setAutoSkipError((v) => !v)}
+                  className={`w-12 h-6 rounded-full transition p-0.5 ${
+                    autoSkipError ? 'bg-rose-600' : 'bg-zinc-600'
+                  }`}
+                >
+                  <div
+                    className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                      autoSkipError ? 'translate-x-6' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+
+            {/* App Info */}
+            <div
+              className={`p-3.5 rounded-2xl border text-xs space-y-1 ${theme.borderClass}`}
+            >
+              <div className="flex items-center gap-1.5 font-semibold">
+                <Info className="w-4 h-4 text-rose-400" />
+                Thông tin ứng dụng
+              </div>
+              <p>Tên ứng dụng: <strong>MyTube</strong></p>
+              <p>Tiêu đề: <strong>MyTube by Mr. Trần Thành</strong></p>
+              <p>Tác giả: <strong>Trần Phạm Thành</strong></p>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
