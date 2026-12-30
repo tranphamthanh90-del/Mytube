@@ -718,6 +718,28 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(currentTime = clamped) }
     }
 
+    fun seekBy(deltaSeconds: Double) {
+        val state = _uiState.value
+        if (state.isLiveStream) return
+        val maxDur = if (state.duration > 0.0) state.duration else Double.MAX_VALUE
+        val target = (state.currentTime + deltaSeconds).coerceIn(0.0, maxDur)
+        youTubeController.seekBy(deltaSeconds)
+        _uiState.update { it.copy(currentTime = target) }
+    }
+
+    fun stopBackgroundPlayback() {
+        youTubeController.pause()
+        youTubeController.setKeepAliveInBackground(false)
+        _uiState.update {
+            it.copy(
+                isPlaying = false,
+                hasActivePlayback = false,
+                isPlayerMinimized = true,
+                audioDimMode = false
+            )
+        }
+    }
+
     fun handleNext() {
         val state = _uiState.value
         // Prioritize YouTube-like related videos when available!

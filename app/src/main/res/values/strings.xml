@@ -66,7 +66,7 @@
     <string name="settings_autoskip_title">Tự bỏ qua bài lỗi phát nhúng</string>
     <string name="settings_autoskip_desc">Tự chuyển sang bài kế tiếp sau 3,5 giây nếu video bị lỗi</string>
     <string name="settings_info_title">Thông tin ứng dụng</string>
-    <string name="settings_info_name">Tên ứng dụng: MyTube v1.5</string>
+    <string name="settings_info_name">Tên ứng dụng: MyTube v1.6</string>
     <string name="settings_info_header">Tiêu đề: MyTube by Mr. Trần Thành</string>
     <string name="settings_info_author">Tác giả: Trần Phạm Thành</string>
     <string name="error_switch_host">Đổi chế độ phát (%1$s)</string>
@@ -138,4 +138,17 @@
     <string name="chip_related_videos">Liên quan</string>
     <string name="chip_queue_count">Hàng đợi (%1$d)</string>
     <string name="loading_related_videos">Đang tải video liên quan...</string>
+    <string name="notification_channel_playback">Phát nhạc &amp; video nền</string>
+    <string name="notification_channel_playback_desc">Giữ video MyTube phát liên tục khi tắt màn hình hoặc chuyển ứng dụng</string>
+    <string name="status_playing_background">Đang phát nền</string>
+    <string name="status_paused">Đã tạm dừng</string>
+    <string name="action_stop_background">Dừng</string>
+    <string name="pill_fullscreen">Toàn màn hình</string>
+    <string name="pill_rotate_landscape">Xoay ngang</string>
+    <string name="cd_enter_fullscreen">Phóng to toàn màn hình</string>
+    <string name="cd_exit_fullscreen">Thu nhỏ màn hình</string>
+    <string name="cd_rotate_screen">Xoay ngang / dọc màn hình</string>
+    <string name="cd_rewind_10s">Tua lùi 10 giây</string>
+    <string name="cd_forward_10s">Tua nhanh 10 giây</string>
+    <string name="seek_seconds_label">%1$d giây</string>
 </resources>

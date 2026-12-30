@@ -47,10 +47,12 @@ import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SmartDisplay
@@ -77,6 +79,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -114,6 +117,8 @@ import com.example.data.remote.attemptAutoSignIn
 import com.example.data.remote.onGoogleSignInClicked
 import com.example.data.remote.signOutGoogleAccount
 import com.example.ui.components.AmoledDimOverlay
+import com.example.ui.components.DoubleTapSeekFeedbackOverlay
+import com.example.ui.components.FullscreenPlayerHudOverlay
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.MyTubeAtmosphereBackground
 import com.example.ui.components.MyTubeTextField
@@ -137,6 +142,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -162,7 +168,12 @@ private val NAV_DESTINATIONS = listOf(
 fun MyTubeApp(
     viewModel: MyTubeViewModel,
     isInPipMode: Boolean = false,
-    onEnterPip: () -> Unit = {}
+    isFullscreen: Boolean = false,
+    isLandscapeOrientation: Boolean = false,
+    onEnterPip: () -> Unit = {},
+    onEnterFullscreen: () -> Unit = {},
+    onExitFullscreen: () -> Unit = {},
+    onToggleOrientation: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -247,14 +258,64 @@ fun MyTubeApp(
     var miniVideoRect by remember { mutableStateOf(Rect.Zero) }
     var swipeDragOffsetPx by remember { mutableFloatStateOf(0f) }
 
+    // Double-tap seek feedback (+10s / -10s stacking like YouTube)
+    var seekOverlayDelta by remember { mutableIntStateOf(0) }
+    var seekOverlayForward by remember { mutableStateOf(true) }
+    var seekOverlayTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(seekOverlayTick) {
+        if (seekOverlayTick > 0) {
+            delay(850)
+            seekOverlayDelta = 0
+        }
+    }
+
+    val triggerDoubleTapSeek: (Double) -> Unit = { delta ->
+        if (!state.isLiveStream) {
+            viewModel.seekBy(delta)
+            val forward = delta > 0
+            val deltaInt = delta.toInt()
+            if (seekOverlayDelta != 0 && seekOverlayForward == forward) {
+                seekOverlayDelta += deltaInt
+            } else {
+                seekOverlayForward = forward
+                seekOverlayDelta = deltaInt
+            }
+            seekOverlayTick++
+        }
+    }
+
+    // Auto-hiding Fullscreen HUD state
+    var showFullscreenHud by remember { mutableStateOf(true) }
+    var hudInteractionTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(isFullscreen) {
+        if (isFullscreen) {
+            showFullscreenHud = true
+            hudInteractionTick++
+        }
+    }
+
+    LaunchedEffect(isFullscreen, showFullscreenHud, hudInteractionTick, state.isPlaying) {
+        if (isFullscreen && showFullscreenHud && state.isPlaying) {
+            delay(3500)
+            showFullscreenHud = false
+        }
+    }
+
+    val fullBleedPlayer = isInPipMode || isFullscreen
     val showExpandedPlayer = state.hasActivePlayback &&
-        !isInPipMode &&
+        !fullBleedPlayer &&
         !state.isPlayerMinimized &&
         !searchExpanded &&
         state.activeSearchQuery == null
-    val showMiniPlayer = state.hasActivePlayback && !isInPipMode && !showExpandedPlayer
+    val showMiniPlayer = state.hasActivePlayback && !fullBleedPlayer && !showExpandedPlayer
 
-    BackHandler(enabled = !isInPipMode && (searchExpanded || state.activeSearchQuery != null || showExpandedPlayer)) {
+    BackHandler(enabled = !isInPipMode && isFullscreen) {
+        onExitFullscreen()
+    }
+
+    BackHandler(enabled = !fullBleedPlayer && (searchExpanded || state.activeSearchQuery != null || showExpandedPlayer)) {
         if (state.activeSearchQuery != null) {
             viewModel.clearSearchResults()
         } else if (searchExpanded) {
@@ -367,13 +428,13 @@ fun MyTubeApp(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(if (isInPipMode) Color.Black else Color.Transparent)
+                .background(if (fullBleedPlayer) Color.Black else Color.Transparent)
                 .onGloballyPositioned { coords ->
                     rootBounds = coords.boundsInRoot()
                 }
         ) {
-            // LAYER 1: Full App Chrome (hidden in PiP so only full-bleed video is shown)
-            if (!isInPipMode) {
+            // LAYER 1: Full App Chrome (hidden in PiP & Fullscreen so only full-bleed video is shown)
+            if (!fullBleedPlayer) {
                 MyTubeAtmosphereBackground {
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val isWide = maxWidth >= 840.dp
@@ -492,6 +553,8 @@ fun MyTubeApp(
                                                         },
                                                         onToggleFavorite = { viewModel.toggleFavorite(state.currentVideo) },
                                                         onEnterPip = onEnterPip,
+                                                        onEnterFullscreen = onEnterFullscreen,
+                                                        onToggleOrientation = onToggleOrientation,
                                                         onSeek = viewModel::seekTo,
                                                         onToggleShuffle = viewModel::toggleShuffle,
                                                         onPrevious = viewModel::handlePrevious,
@@ -551,6 +614,8 @@ fun MyTubeApp(
                                                 },
                                                 onToggleFavorite = { viewModel.toggleFavorite(state.currentVideo) },
                                                 onEnterPip = onEnterPip,
+                                                onEnterFullscreen = onEnterFullscreen,
+                                                onToggleOrientation = onToggleOrientation,
                                                 onSeek = viewModel::seekTo,
                                                 onToggleShuffle = viewModel::toggleShuffle,
                                                 onPrevious = viewModel::handlePrevious,
@@ -796,10 +861,10 @@ fun MyTubeApp(
                 }
             }
 
-            // LAYER 2: SINGLE PERSISTENT YOUTUBE PLAYER (Mounts once user plays a video; never reloads across Expanded / MiniPlayer / PiP!)
-            if (state.hasActivePlayback || isInPipMode) {
+            // LAYER 2: SINGLE PERSISTENT YOUTUBE PLAYER (Mounts once user plays a video; never reloads across Expanded / MiniPlayer / Fullscreen / PiP!)
+            if (state.hasActivePlayback || fullBleedPlayer) {
                 val activeTargetRect = when {
-                    isInPipMode -> Rect(0f, 0f, rootBounds.width, rootBounds.height)
+                    fullBleedPlayer -> Rect(0f, 0f, rootBounds.width, rootBounds.height)
                     showMiniPlayer -> miniVideoRect
                     else -> expandedVideoRect
                 }
@@ -811,8 +876,8 @@ fun MyTubeApp(
                 var hasInitializedBounds by remember { mutableStateOf(false) }
                 var lastMinimizedState by remember { mutableStateOf(showMiniPlayer) }
 
-                LaunchedEffect(activeTargetRect, rootBounds, showMiniPlayer, isInPipMode) {
-                    if (isInPipMode) {
+                LaunchedEffect(activeTargetRect, rootBounds, showMiniPlayer, fullBleedPlayer) {
+                    if (fullBleedPlayer) {
                         lastMinimizedState = false
                         return@LaunchedEffect
                     }
@@ -845,7 +910,7 @@ fun MyTubeApp(
                     }
                 }
 
-                val playerContainerModifier = if (isInPipMode) {
+                val playerContainerModifier = if (fullBleedPlayer) {
                     Modifier.fillMaxSize()
                 } else if (hasInitializedBounds && animW.value > 0f && animH.value > 0f) {
                     val dragShiftY = if (showExpandedPlayer) swipeDragOffsetPx else 0f
@@ -883,15 +948,34 @@ fun MyTubeApp(
                         onEnded = viewModel::onPlaybackEnded,
                         onProgress = viewModel::onPlaybackProgress,
                         onError = viewModel::onYouTubeError,
-                        swipeDownEnabled = showExpandedPlayer,
+                        swipeDownEnabled = showExpandedPlayer && !isFullscreen,
+                        doubleTapSeekEnabled = (showExpandedPlayer || isFullscreen) && !isInPipMode,
                         onSwipeDragOffset = { dyPx -> swipeDragOffsetPx = dyPx },
                         onSwipeDownToMinimize = {
                             swipeDragOffsetPx = 0f
                             viewModel.minimizePlayer()
+                        },
+                        onDoubleTapSeek = triggerDoubleTapSeek,
+                        onSingleTap = {
+                            if (isFullscreen) {
+                                showFullscreenHud = !showFullscreenHud
+                                hudInteractionTick++
+                            }
+                        },
+                        onRequestFullscreen = { enter ->
+                            if (enter) onEnterFullscreen() else onExitFullscreen()
                         }
                     )
 
-                    if (showExpandedPlayer) {
+                    // YouTube-style left/right double-tap seek indicator (+10s / -10s)
+                    if ((showExpandedPlayer || isFullscreen) && !isInPipMode) {
+                        DoubleTapSeekFeedbackOverlay(
+                            accumulatedSeconds = seekOverlayDelta,
+                            isForward = seekOverlayForward
+                        )
+                    }
+
+                    if (showExpandedPlayer && !isFullscreen) {
                         IconButton(
                             onClick = { viewModel.minimizePlayer() },
                             modifier = Modifier
@@ -914,6 +998,89 @@ fun MyTubeApp(
                                 )
                             }
                         }
+
+                        // Bottom-right on-video Rotate & Fullscreen quick buttons
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = onToggleOrientation,
+                                modifier = Modifier.testTag("stage_rotate_button")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.56f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ScreenRotation,
+                                        contentDescription = stringResource(R.string.cd_rotate_screen),
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
+                            IconButton(
+                                onClick = onEnterFullscreen,
+                                modifier = Modifier.testTag("stage_fullscreen_button")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.56f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Fullscreen,
+                                        contentDescription = stringResource(R.string.cd_enter_fullscreen),
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (state.playerError != null) {
+                            YouTubePlayerErrorOverlay(
+                                errorMessage = state.playerError ?: "",
+                                useNoCookie = state.settings.useNoCookie,
+                                videoId = state.currentVideo.id,
+                                onToggleNoCookie = viewModel::toggleNoCookie,
+                                onOpenOnYouTube = { id ->
+                                    openExternalUrl("https://www.youtube.com/watch?v=$id")
+                                }
+                            )
+                        }
+                    }
+
+                    if (isFullscreen && !isInPipMode) {
+                        val speedSteps = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+                        FullscreenPlayerHudOverlay(
+                            visible = showFullscreenHud,
+                            state = state,
+                            onExitFullscreen = onExitFullscreen,
+                            onToggleOrientation = onToggleOrientation,
+                            onEnterPip = onEnterPip,
+                            onRewind10s = { triggerDoubleTapSeek(-10.0) },
+                            onForward10s = { triggerDoubleTapSeek(10.0) },
+                            onPrevious = viewModel::handlePrevious,
+                            onTogglePlayPause = viewModel::togglePlayPause,
+                            onNext = viewModel::handleNext,
+                            onSeek = viewModel::seekTo,
+                            onCycleSpeed = {
+                                val idx = speedSteps.indexOfFirst { it == state.playbackRate }
+                                val nextRate = speedSteps[(idx + 1) % speedSteps.size]
+                                viewModel.setPlaybackRate(nextRate)
+                            },
+                            onUserInteraction = { hudInteractionTick++ }
+                        )
 
                         if (state.playerError != null) {
                             YouTubePlayerErrorOverlay(
@@ -945,7 +1112,7 @@ fun MyTubeApp(
 
             // LAYER 3: Overlays ABOVE the persistent player
             if (!isInPipMode) {
-                if (showToolsSheet) {
+                if (showToolsSheet && !isFullscreen) {
                     PlaybackToolsBottomSheet(
                         state = state,
                         onVolumeChange = viewModel::setVolume,

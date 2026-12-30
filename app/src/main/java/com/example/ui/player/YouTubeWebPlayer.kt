@@ -1,10 +1,13 @@
 package com.example.ui.player
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
+import android.view.GestureDetector
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -35,6 +38,23 @@ private const val EMBED_ORIGIN = "https://${BuildConfig.APPLICATION_ID}"
 private const val MOBILE_CHROME_UA =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
+/**
+ * Custom WebView that keeps Chromium's media pipeline active when the screen turns off
+ * or the app moves to background, preventing the ~60-second background playback cutoff.
+ */
+private class BackgroundPlayWebView(context: Context) : WebView(context) {
+    @Volatile
+    var keepAliveInBackground: Boolean = true
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        if (keepAliveInBackground && visibility != View.VISIBLE) {
+            super.onWindowVisibilityChanged(View.VISIBLE)
+        } else {
+            super.onWindowVisibilityChanged(visibility)
+        }
+    }
+}
+
 class YouTubePlayerController {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var webViewRef: WeakReference<WebView>? = null
@@ -62,6 +82,16 @@ class YouTubePlayerController {
         webViewRef = null
     }
 
+    fun setKeepAliveInBackground(keepAlive: Boolean) {
+        mainHandler.post {
+            val view = webViewRef?.get() as? BackgroundPlayWebView ?: return@post
+            view.keepAliveInBackground = keepAlive
+            if (keepAlive) {
+                view.resumeTimers()
+            }
+        }
+    }
+
     private fun eval(js: String) {
         mainHandler.post {
             val view = webViewRef?.get() ?: return@post
@@ -77,8 +107,6 @@ class YouTubePlayerController {
         if (isDirectMode) {
             mainHandler.post {
                 val view = webViewRef?.get() ?: return@post
-                // Using m.youtube.com/watch?v=... works for regular videos AND Shorts;
-                // our Shorts-aware hook handles both /watch and /shorts SPA redirects cleanly.
                 val targetUrl = if (isShort) {
                     "https://m.youtube.com/watch?v=$videoId&feature=share"
                 } else {
@@ -102,6 +130,10 @@ class YouTubePlayerController {
     fun seekTo(seconds: Double) {
         val safeSec = seconds.coerceAtLeast(0.0)
         eval("window.myTubeSeekTo && window.myTubeSeekTo($safeSec);")
+    }
+
+    fun seekBy(deltaSeconds: Double) {
+        eval("window.myTubeSeekBy && window.myTubeSeekBy($deltaSeconds);")
     }
 
     fun setPlaybackRate(rate: Float) {
@@ -176,8 +208,12 @@ fun YouTubeWebPlayer(
     onProgress: (Double, Double) -> Unit,
     onError: (Int) -> Unit,
     swipeDownEnabled: Boolean = false,
+    doubleTapSeekEnabled: Boolean = false,
     onSwipeDragOffset: (Float) -> Unit = {},
     onSwipeDownToMinimize: () -> Unit = {},
+    onDoubleTapSeek: (Double) -> Unit = {},
+    onSingleTap: () -> Unit = {},
+    onRequestFullscreen: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     // useNoCookie == true => Direct YouTube Mobile Engine (m.youtube.com/watch) - plays ALL videos & Shorts
@@ -194,8 +230,12 @@ fun YouTubeWebPlayer(
     val latestVolume by rememberUpdatedState(volume)
     val latestMuted by rememberUpdatedState(isMuted)
     val latestSwipeDownEnabled = rememberUpdatedState(swipeDownEnabled)
+    val latestDoubleTapSeekEnabled = rememberUpdatedState(doubleTapSeekEnabled)
     val latestOnSwipeDragOffset = rememberUpdatedState(onSwipeDragOffset)
     val latestOnSwipeDown = rememberUpdatedState(onSwipeDownToMinimize)
+    val latestOnDoubleTapSeek = rememberUpdatedState(onDoubleTapSeek)
+    val latestOnSingleTap = rememberUpdatedState(onSingleTap)
+    val latestOnRequestFullscreen = rememberUpdatedState(onRequestFullscreen)
 
     LaunchedEffect(videoId, isShort, quality, directYouTubeMode) {
         controller.loadVideo(videoId, quality, isShort)
@@ -214,12 +254,13 @@ fun YouTubeWebPlayer(
     }
 
     key(directYouTubeMode) {
-        var activeWebView: WebView? = null
+        var activeWebView: BackgroundPlayWebView? = null
 
         DisposableEffect(directYouTubeMode) {
             onDispose {
                 controller.detach()
                 activeWebView?.let { wv ->
+                    wv.keepAliveInBackground = false
                     wv.stopLoading()
                     wv.loadUrl("about:blank")
                     wv.removeJavascriptInterface("AndroidBridge")
@@ -248,12 +289,13 @@ fun YouTubeWebPlayer(
                     }
                 }
 
-                WebView(context).apply {
+                BackgroundPlayWebView(context).apply {
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                     setBackgroundColor(Color.BLACK)
+                    keepAliveInBackground = true
 
                     val webView = this
                     CookieManager.getInstance().apply {
@@ -261,14 +303,62 @@ fun YouTubeWebPlayer(
                         setAcceptThirdPartyCookies(webView, true)
                     }
 
-                    // Detect downward swipe directly on the video stage to dock into MiniPlayer
+                    // Detect double-tap seek (+/-10s), single-tap HUD toggle, and downward swipe to minimize
                     var touchStartX = 0f
                     var touchStartY = 0f
                     var isSwipingDown = false
+                    var doubleTapConsumed = false
                     val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
                     val dismissThresholdPx = 72f * context.resources.displayMetrics.density
 
+                    val gestureDetector = GestureDetector(
+                        context,
+                        object : GestureDetector.SimpleOnGestureListener() {
+                            override fun onDoubleTap(e: MotionEvent): Boolean {
+                                if (!latestDoubleTapSeekEnabled.value) return false
+                                val width = webView.width.toFloat().coerceAtLeast(1f)
+                                val ratio = e.x / width
+                                return when {
+                                    ratio < 0.45f -> {
+                                        doubleTapConsumed = true
+                                        latestOnDoubleTapSeek.value(-10.0)
+                                        true
+                                    }
+                                    ratio > 0.55f -> {
+                                        doubleTapConsumed = true
+                                        latestOnDoubleTapSeek.value(10.0)
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
+
+                            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                                if (latestDoubleTapSeekEnabled.value) {
+                                    latestOnSingleTap.value()
+                                }
+                                return false
+                            }
+                        }
+                    )
+
                     setOnTouchListener { v, event ->
+                        val handledGesture = gestureDetector.onTouchEvent(event)
+                        if (doubleTapConsumed) {
+                            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                                doubleTapConsumed = false
+                            }
+                            val cancelEvent = MotionEvent.obtain(event).apply {
+                                action = MotionEvent.ACTION_CANCEL
+                            }
+                            v.onTouchEvent(cancelEvent)
+                            cancelEvent.recycle()
+                            return@setOnTouchListener true
+                        }
+                        if (handledGesture) {
+                            return@setOnTouchListener true
+                        }
+
                         if (!latestSwipeDownEnabled.value) {
                             if (isSwipingDown) {
                                 isSwipingDown = false
@@ -329,14 +419,23 @@ fun YouTubeWebPlayer(
                         cacheMode = WebSettings.LOAD_DEFAULT
                         userAgentString = MOBILE_CHROME_UA
                     }
-                    webChromeClient = WebChromeClient()
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                            // Route YouTube's web fullscreen tap to our native fullscreen landscape player
+                            callback?.onCustomViewHidden()
+                            latestOnRequestFullscreen.value(true)
+                        }
+
+                        override fun onHideCustomView() {
+                            latestOnRequestFullscreen.value(false)
+                        }
+                    }
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(
                             view: WebView?,
                             request: WebResourceRequest?
                         ): Boolean {
                             val url = request?.url?.toString() ?: return true
-                            // Never allow intent://, vnd.youtube://, or external Chrome launches
                             if (!url.startsWith("http://") && !url.startsWith("https://")) {
                                 return true
                             }
@@ -356,7 +455,6 @@ fun YouTubeWebPlayer(
                             injectHook(view)
                         }
 
-                        // Crucial for YouTube SPA transitions (e.g., /watch?v=... -> /shorts/...)
                         override fun doUpdateVisitedHistory(
                             view: WebView?,
                             url: String?,
@@ -521,6 +619,35 @@ private fun buildDirectYouTubeHookJs(
     initialMuted: Boolean
 ): String = """
 (function() {
+  // 1. Spoof Page Visibility API so m.youtube.com NEVER pauses audio when screen turns off or app goes to background
+  if (!window.__myTubeVisibilityPatched) {
+    window.__myTubeVisibilityPatched = true;
+    try {
+      Object.defineProperty(Document.prototype, 'hidden', { get: function() { return false; }, configurable: true });
+      Object.defineProperty(Document.prototype, 'webkitHidden', { get: function() { return false; }, configurable: true });
+      Object.defineProperty(Document.prototype, 'visibilityState', { get: function() { return 'visible'; }, configurable: true });
+      Object.defineProperty(Document.prototype, 'webkitVisibilityState', { get: function() { return 'visible'; }, configurable: true });
+    } catch (e) {}
+    try {
+      Object.defineProperty(document, 'hidden', { get: function() { return false; }, configurable: true });
+      Object.defineProperty(document, 'visibilityState', { get: function() { return 'visible'; }, configurable: true });
+    } catch (e) {}
+    var blockEvent = function(ev) {
+      try {
+        ev.stopImmediatePropagation();
+        ev.stopPropagation();
+      } catch (e) {}
+    };
+    window.addEventListener('visibilitychange', blockEvent, true);
+    document.addEventListener('visibilitychange', blockEvent, true);
+    document.addEventListener('webkitvisibilitychange', blockEvent, true);
+    window.addEventListener('pagehide', blockEvent, true);
+    window.addEventListener('blur', blockEvent, true);
+    window.__myTubeLastTouchMs = 0;
+    document.addEventListener('touchstart', function() { window.__myTubeLastTouchMs = Date.now(); }, true);
+    document.addEventListener('click', function() { window.__myTubeLastTouchMs = Date.now(); }, true);
+  }
+
   var isShortsRoute = (location.pathname || '').indexOf('/shorts/') >= 0;
 
   var existingStyle = document.getElementById('mytube-direct-style');
@@ -664,6 +791,10 @@ private fun buildDirectYouTubeHookJs(
   var desiredVol = ${initialVol / 100.0};
   var desiredMuted = $initialMuted;
   var playAttemptCount = 0;
+  var lastResumeAttemptMs = 0;
+  if (typeof window.__myTubeUserPaused !== 'boolean') {
+    window.__myTubeUserPaused = false;
+  }
 
   function applySettings(v) {
     if (!v) return;
@@ -695,16 +826,33 @@ private fun buildDirectYouTubeHookJs(
     if (v !== hookedVideo || !hookedVideo.isConnected) {
       hookedVideo = v;
       playAttemptCount = 0;
+      window.__myTubeUserPaused = false;
       applySettings(v);
       if (!v.__myTubeListenersAttached) {
         v.__myTubeListenersAttached = true;
         v.addEventListener('play', function() {
+          window.__myTubeUserPaused = false;
           if (window.AndroidBridge) window.AndroidBridge.onStateChange(1);
         });
         v.addEventListener('playing', function() {
+          window.__myTubeUserPaused = false;
           if (window.AndroidBridge) window.AndroidBridge.onStateChange(1);
         });
         v.addEventListener('pause', function() {
+          var sinceTouch = Date.now() - (window.__myTubeLastTouchMs || 0);
+          // If YouTube/Chromium silently paused playback in background without any user touch or myTubePause(), auto-resume!
+          if (!window.__myTubeUserPaused && !v.ended && v.currentTime > 0.3 && sinceTouch > 900) {
+            setTimeout(function() {
+              if (!window.__myTubeUserPaused && v.paused && !v.ended) {
+                try {
+                  var p = v.play();
+                  if (p && p.catch) p.catch(function(){});
+                } catch (e) {}
+              }
+            }, 220);
+          } else if (sinceTouch <= 900) {
+            window.__myTubeUserPaused = true;
+          }
           if (window.AndroidBridge) window.AndroidBridge.onStateChange(2);
         });
         v.addEventListener('ended', function() {
@@ -718,13 +866,12 @@ private fun buildDirectYouTubeHookJs(
     }
 
     // Ensure initial autoplay starts cleanly on both Watch and Shorts
-    if (v.paused && !v.ended && playAttemptCount < 6 && v.currentTime < 0.25) {
+    if (v.paused && !v.ended && !window.__myTubeUserPaused && playAttemptCount < 6 && v.currentTime < 0.25) {
       playAttemptCount++;
       try {
         var playPromise = v.play();
         if (playPromise && playPromise.catch) {
           playPromise.catch(function() {
-            // Try clicking YouTube's play button if browser requires gesture
             var bigPlay = document.querySelector('.ytp-large-play-button, .ytp-play-button, button[aria-label="Play"], button[aria-label="Phát"]');
             if (bigPlay) bigPlay.click();
           });
@@ -732,7 +879,17 @@ private fun buildDirectYouTubeHookJs(
       } catch (e) {}
     }
 
-    // Auto-dismiss unmute / skip-ad overlays
+    // Background anti-60s-cutoff watchdog: resume if silently paused while user did not pause
+    var nowMs = Date.now();
+    if (!window.__myTubeUserPaused && v.paused && !v.ended && v.currentTime > 0.3 && (nowMs - lastResumeAttemptMs) > 1500) {
+      lastResumeAttemptMs = nowMs;
+      try {
+        var resumeP = v.play();
+        if (resumeP && resumeP.catch) resumeP.catch(function(){});
+      } catch (e) {}
+    }
+
+    // Auto-dismiss unmute, skip-ad, and "Continue watching?" confirm dialogs
     try {
       var unmuteBtn = document.querySelector('.ytp-unmute');
       if (unmuteBtn && unmuteBtn.offsetParent !== null && !desiredMuted) {
@@ -740,6 +897,8 @@ private fun buildDirectYouTubeHookJs(
       }
       var skipAd = document.querySelector('.ytp-ad-skip-button, .ytp-skip-ad-button');
       if (skipAd) skipAd.click();
+      var confirmBtn = document.querySelector('yt-confirm-dialog-renderer #confirm-button button, ytm-confirm-dialog-renderer button[aria-label="Yes"], ytm-confirm-dialog-renderer button[aria-label="Có"]');
+      if (confirmBtn) confirmBtn.click();
     } catch (e) {}
 
     try {
@@ -755,6 +914,7 @@ private fun buildDirectYouTubeHookJs(
   }
 
   window.myTubePlay = function() {
+    window.__myTubeUserPaused = false;
     var v = getActiveVideo();
     if (v) {
       try {
@@ -765,6 +925,7 @@ private fun buildDirectYouTubeHookJs(
   };
 
   window.myTubePause = function() {
+    window.__myTubeUserPaused = true;
     var v = getActiveVideo();
     if (v) { try { v.pause(); } catch (e) {} }
   };
@@ -772,6 +933,17 @@ private fun buildDirectYouTubeHookJs(
   window.myTubeSeekTo = function(sec) {
     var v = getActiveVideo();
     if (v) { try { v.currentTime = sec; } catch (e) {} }
+  };
+
+  window.myTubeSeekBy = function(delta) {
+    var v = getActiveVideo();
+    if (v) {
+      try {
+        var dur = isFinite(v.duration) && v.duration > 0 ? v.duration : 1e9;
+        var next = Math.max(0, Math.min(dur, (v.currentTime || 0) + delta));
+        v.currentTime = next;
+      } catch (e) {}
+    }
   };
 
   window.myTubeSetRate = function(rate) {
@@ -912,6 +1084,15 @@ private fun buildNoCookieEmbedHtml(
     window.myTubePlay = function() { if (player && playerReady && player.playVideo) try { player.playVideo(); } catch (e) {} };
     window.myTubePause = function() { if (player && playerReady && player.pauseVideo) try { player.pauseVideo(); } catch (e) {} };
     window.myTubeSeekTo = function(sec) { if (player && playerReady && player.seekTo) try { player.seekTo(sec, true); } catch (e) {} };
+    window.myTubeSeekBy = function(delta) {
+      if (player && playerReady && player.getCurrentTime && player.seekTo) {
+        try {
+          var cur = player.getCurrentTime() || 0;
+          var dur = player.getDuration ? (player.getDuration() || 1e9) : 1e9;
+          player.seekTo(Math.max(0, Math.min(dur, cur + delta)), true);
+        } catch (e) {}
+      }
+    };
     window.myTubeSetRate = function(rate) { if (player && playerReady && player.setPlaybackRate) try { player.setPlaybackRate(rate); } catch (e) {} };
     window.myTubeSetVolume = function(vol, muted) {
       if (player && playerReady) {

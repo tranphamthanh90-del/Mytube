@@ -31,12 +31,14 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -161,6 +163,8 @@ fun YouTubeWatchControls(
     onOpenOnYouTube: (String) -> Unit,
     onToggleFavorite: () -> Unit,
     onEnterPip: () -> Unit,
+    onEnterFullscreen: () -> Unit,
+    onToggleOrientation: () -> Unit,
     onSeek: (Double) -> Unit,
     onToggleShuffle: () -> Unit,
     onPrevious: () -> Unit,
@@ -359,6 +363,28 @@ fun YouTubeWatchControls(
                     highlightColor = RoseBright,
                     onClick = onToggleFavorite,
                     modifier = Modifier.testTag("favorite_current_button")
+                )
+            }
+
+            item {
+                YouTubeActionPill(
+                    icon = Icons.Filled.Fullscreen,
+                    label = stringResource(R.string.pill_fullscreen),
+                    highlighted = false,
+                    highlightColor = palette.accentText,
+                    onClick = onEnterFullscreen,
+                    modifier = Modifier.testTag("fullscreen_pill_button")
+                )
+            }
+
+            item {
+                YouTubeActionPill(
+                    icon = Icons.Filled.ScreenRotation,
+                    label = stringResource(R.string.pill_rotate_landscape),
+                    highlighted = false,
+                    highlightColor = palette.accentText,
+                    onClick = onToggleOrientation,
+                    modifier = Modifier.testTag("rotate_landscape_pill_button")
                 )
             }
 
