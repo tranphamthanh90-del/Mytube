@@ -43,12 +43,14 @@ class YouTubePlayerController {
     @Volatile
     private var isPlayerReady = false
     private var lastLoadedVideoId: String? = null
+    private var lastLoadedIsShort: Boolean = false
 
-    fun attach(webView: WebView, initialVideoId: String, directMode: Boolean) {
+    fun attach(webView: WebView, initialVideoId: String, directMode: Boolean, isShort: Boolean = false) {
         webViewRef = WeakReference(webView)
         isDirectMode = directMode
         isPlayerReady = false
         lastLoadedVideoId = initialVideoId
+        lastLoadedIsShort = isShort
     }
 
     fun markReady() {
@@ -67,14 +69,22 @@ class YouTubePlayerController {
         }
     }
 
-    fun loadVideo(videoId: String, quality: QualityId) {
+    fun loadVideo(videoId: String, quality: QualityId, isShort: Boolean = false) {
         if (!SAFE_VIDEO_ID.matches(videoId)) return
-        if (videoId == lastLoadedVideoId && isPlayerReady) return
+        if (videoId == lastLoadedVideoId && isShort == lastLoadedIsShort && isPlayerReady) return
         lastLoadedVideoId = videoId
+        lastLoadedIsShort = isShort
         if (isDirectMode) {
             mainHandler.post {
                 val view = webViewRef?.get() ?: return@post
-                view.loadUrl("https://m.youtube.com/watch?v=$videoId")
+                // Using m.youtube.com/watch?v=... works for regular videos AND Shorts;
+                // our Shorts-aware hook handles both /watch and /shorts SPA redirects cleanly.
+                val targetUrl = if (isShort) {
+                    "https://m.youtube.com/watch?v=$videoId&feature=share"
+                } else {
+                    "https://m.youtube.com/watch?v=$videoId"
+                }
+                view.loadUrl(targetUrl)
             }
         } else {
             eval("window.myTubeLoadVideo('$videoId', '${quality.key}');")
@@ -153,6 +163,7 @@ private class InAppSearchBridge(
 @Composable
 fun YouTubeWebPlayer(
     videoId: String,
+    isShort: Boolean = false,
     useNoCookie: Boolean,
     quality: QualityId,
     playbackRate: Float,
@@ -169,7 +180,7 @@ fun YouTubeWebPlayer(
     onSwipeDownToMinimize: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    // useNoCookie == true => Direct YouTube Mobile Engine (m.youtube.com/watch) - plays ALL videos with zero embed blocks
+    // useNoCookie == true => Direct YouTube Mobile Engine (m.youtube.com/watch) - plays ALL videos & Shorts
     // useNoCookie == false => Lightweight NoCookie IFrame Embed fallback
     val directYouTubeMode = useNoCookie
 
@@ -186,8 +197,8 @@ fun YouTubeWebPlayer(
     val latestOnSwipeDragOffset = rememberUpdatedState(onSwipeDragOffset)
     val latestOnSwipeDown = rememberUpdatedState(onSwipeDownToMinimize)
 
-    LaunchedEffect(videoId, quality, directYouTubeMode) {
-        controller.loadVideo(videoId, quality)
+    LaunchedEffect(videoId, isShort, quality, directYouTubeMode) {
+        controller.loadVideo(videoId, quality, isShort)
     }
 
     LaunchedEffect(playbackRate) {
@@ -223,6 +234,19 @@ fun YouTubeWebPlayer(
             factory = { context ->
                 val mainHandler = Handler(Looper.getMainLooper())
                 val safeInitialId = if (SAFE_VIDEO_ID.matches(videoId)) videoId else "LXb3EKWsInQ"
+
+                fun injectHook(wv: WebView?) {
+                    if (directYouTubeMode && wv != null) {
+                        wv.evaluateJavascript(
+                            buildDirectYouTubeHookJs(
+                                initialRate = latestRate,
+                                initialVol = latestVolume,
+                                initialMuted = latestMuted
+                            ),
+                            null
+                        )
+                    }
+                }
 
                 WebView(context).apply {
                     layoutParams = ViewGroup.LayoutParams(
@@ -329,16 +353,17 @@ fun YouTubeWebPlayer(
 
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
-                            if (directYouTubeMode && view != null) {
-                                view.evaluateJavascript(
-                                    buildDirectYouTubeHookJs(
-                                        initialRate = latestRate,
-                                        initialVol = latestVolume,
-                                        initialMuted = latestMuted
-                                    ),
-                                    null
-                                )
-                            }
+                            injectHook(view)
+                        }
+
+                        // Crucial for YouTube SPA transitions (e.g., /watch?v=... -> /shorts/...)
+                        override fun doUpdateVisitedHistory(
+                            view: WebView?,
+                            url: String?,
+                            isReload: Boolean
+                        ) {
+                            super.doUpdateVisitedHistory(view, url, isReload)
+                            injectHook(view)
                         }
                     }
 
@@ -370,11 +395,16 @@ fun YouTubeWebPlayer(
                         }
                     )
                     addJavascriptInterface(bridge, "AndroidBridge")
-                    controller.attach(this, safeInitialId, directYouTubeMode)
+                    controller.attach(this, safeInitialId, directYouTubeMode, isShort)
                     activeWebView = this
 
                     if (directYouTubeMode) {
-                        loadUrl("https://m.youtube.com/watch?v=$safeInitialId")
+                        val initialUrl = if (isShort) {
+                            "https://m.youtube.com/watch?v=$safeInitialId&feature=share"
+                        } else {
+                            "https://m.youtube.com/watch?v=$safeInitialId"
+                        }
+                        loadUrl(initialUrl)
                     } else {
                         val html = buildNoCookieEmbedHtml(
                             appOrigin = EMBED_ORIGIN,
@@ -479,70 +509,153 @@ fun InAppYouTubeSearchWebView(
     )
 }
 
+/**
+ * Unified Direct YouTube + Shorts DOM cleaner & playback bridge.
+ * Fixes v1.4 Shorts black-screen bug: never places an empty #player-container-id over
+ * /shorts/ players, picks the active <video> across Shorts reel sequences, and cleanly
+ * hides mobile YouTube chrome & Shorts overlay buttons.
+ */
 private fun buildDirectYouTubeHookJs(
     initialRate: Float,
     initialVol: Int,
     initialMuted: Boolean
 ): String = """
 (function() {
-  if (!document.getElementById('mytube-direct-style')) {
-    var style = document.createElement('style');
-    style.id = 'mytube-direct-style';
-    style.textContent = `
-      html, body {
-        margin: 0 !important;
-        padding: 0 !important;
-        background: #000 !important;
-        overflow: hidden !important;
-        height: 100vh !important;
-        width: 100vw !important;
-      }
-      ytm-mobile-topbar-renderer,
-      .mobile-topbar-header,
-      ytm-pivot-bar-renderer,
-      ytm-watch-below-the-player,
-      ytm-item-section-renderer,
-      ytm-promoted-sparkles-web-renderer,
-      ytm-mealbar-promo-renderer,
-      ytm-upsell-dialog-renderer,
-      tp-yt-paper-dialog,
-      .open-in-app-button,
-      .ytm-autonav-bar,
-      ytm-companion-slot {
-        display: none !important;
-        visibility: hidden !important;
-      }
-      #player-container-id,
-      .player-container,
-      #player,
-      #movie_player,
-      .html5-video-player {
-        position: fixed !important;
-        top: 0 !important;
-        left: 0 !important;
-        right: 0 !important;
-        bottom: 0 !important;
-        width: 100vw !important;
-        height: 100vh !important;
-        max-height: 100vh !important;
-        margin: 0 !important;
-        padding: 0 !important;
-        background: #000 !important;
-        z-index: 9999 !important;
-      }
-      video.html5-main-video, video {
-        width: 100vw !important;
-        height: 100vh !important;
-        object-fit: contain !important;
-        top: 0 !important;
-        left: 0 !important;
-      }
-    `;
-    document.head.appendChild(style);
-  }
+  var isShortsRoute = (location.pathname || '').indexOf('/shorts/') >= 0;
 
-  function getVideo() {
-    return document.querySelector('video.html5-main-video') || document.querySelector('video');
+  var existingStyle = document.getElementById('mytube-direct-style');
+  if (existingStyle) existingStyle.remove();
+
+  var style = document.createElement('style');
+  style.id = 'mytube-direct-style';
+  style.textContent = isShortsRoute ? `
+    html, body {
+      margin: 0 !important;
+      padding: 0 !important;
+      background: #000 !important;
+      overflow: hidden !important;
+      height: 100vh !important;
+      width: 100vw !important;
+    }
+    ytm-mobile-topbar-renderer,
+    .mobile-topbar-header,
+    ytm-pivot-bar-renderer,
+    ytm-mealbar-promo-renderer,
+    ytm-upsell-dialog-renderer,
+    tp-yt-paper-dialog,
+    .open-in-app-button,
+    reel-player-overlay-renderer,
+    .reel-player-overlay-actions,
+    .reel-player-header-renderer,
+    ytm-reel-player-overlay-renderer,
+    .shorts-overlay-container,
+    ytm-shorts-lockup-view-model {
+      display: none !important;
+      visibility: hidden !important;
+    }
+    #shorts-player,
+    .reel-video-in-sequence[is-active],
+    ytm-shorts-player,
+    .html5-video-player {
+      position: fixed !important;
+      top: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      bottom: 0 !important;
+      width: 100vw !important;
+      height: 100vh !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      background: #000 !important;
+      z-index: 9998 !important;
+    }
+    video.mytube-active-video {
+      position: fixed !important;
+      top: 0 !important;
+      left: 0 !important;
+      width: 100vw !important;
+      height: 100vh !important;
+      object-fit: contain !important;
+      background: #000 !important;
+      z-index: 9999 !important;
+      display: block !important;
+      visibility: visible !important;
+    }
+  ` : `
+    html, body {
+      margin: 0 !important;
+      padding: 0 !important;
+      background: #000 !important;
+      overflow: hidden !important;
+      height: 100vh !important;
+      width: 100vw !important;
+    }
+    ytm-mobile-topbar-renderer,
+    .mobile-topbar-header,
+    ytm-pivot-bar-renderer,
+    ytm-watch-below-the-player,
+    ytm-item-section-renderer,
+    ytm-promoted-sparkles-web-renderer,
+    ytm-mealbar-promo-renderer,
+    ytm-upsell-dialog-renderer,
+    tp-yt-paper-dialog,
+    .open-in-app-button,
+    .ytm-autonav-bar,
+    ytm-companion-slot {
+      display: none !important;
+      visibility: hidden !important;
+    }
+    #player-container-id,
+    .player-container,
+    #player,
+    #movie_player,
+    .html5-video-player {
+      position: fixed !important;
+      top: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+      bottom: 0 !important;
+      width: 100vw !important;
+      height: 100vh !important;
+      max-height: 100vh !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      background: #000 !important;
+      z-index: 9999 !important;
+    }
+    video.html5-main-video, video.mytube-active-video {
+      width: 100vw !important;
+      height: 100vh !important;
+      object-fit: contain !important;
+      top: 0 !important;
+      left: 0 !important;
+    }
+  `;
+  document.head.appendChild(style);
+
+  function getActiveVideo() {
+    var activeReelVideo = document.querySelector('[is-active] video');
+    if (activeReelVideo && (activeReelVideo.currentSrc || activeReelVideo.src || activeReelVideo.readyState > 0)) {
+      return activeReelVideo;
+    }
+    var videos = Array.prototype.slice.call(document.querySelectorAll('video'));
+    var best = null;
+    var bestScore = -1;
+    for (var i = 0; i < videos.length; i++) {
+      var v = videos[i];
+      if (!v.isConnected) continue;
+      var score = 0;
+      if (v.classList && v.classList.contains('html5-main-video')) score += 4;
+      if (v.currentSrc || v.src) score += 5;
+      if (v.readyState >= 2) score += 6;
+      if (v.videoWidth > 0) score += 4;
+      if (!v.paused && !v.ended) score += 8;
+      if (score > bestScore) {
+        bestScore = score;
+        best = v;
+      }
+    }
+    return best || document.querySelector('video.html5-main-video') || document.querySelector('video');
   }
 
   var hookedVideo = null;
@@ -550,10 +663,14 @@ private fun buildDirectYouTubeHookJs(
   var desiredRate = $initialRate;
   var desiredVol = ${initialVol / 100.0};
   var desiredMuted = $initialMuted;
+  var playAttemptCount = 0;
 
   function applySettings(v) {
     if (!v) return;
     try {
+      v.playsInline = true;
+      v.setAttribute('playsinline', '');
+      v.setAttribute('webkit-playsinline', '');
       if (Math.abs(v.playbackRate - desiredRate) > 0.01) v.playbackRate = desiredRate;
       v.volume = Math.max(0, Math.min(1, desiredVol));
       v.muted = desiredMuted;
@@ -561,34 +678,61 @@ private fun buildDirectYouTubeHookJs(
   }
 
   function hookVideo() {
-    var v = getVideo();
+    var v = getActiveVideo();
     if (!v) return;
-    if (v !== hookedVideo) {
+
+    // Mark active video so Shorts CSS promotes ONLY the live video element
+    try {
+      var all = document.querySelectorAll('video.mytube-active-video');
+      for (var i = 0; i < all.length; i++) {
+        if (all[i] !== v) all[i].classList.remove('mytube-active-video');
+      }
+      if (!v.classList.contains('mytube-active-video')) {
+        v.classList.add('mytube-active-video');
+      }
+    } catch (e) {}
+
+    if (v !== hookedVideo || !hookedVideo.isConnected) {
       hookedVideo = v;
+      playAttemptCount = 0;
       applySettings(v);
-      v.addEventListener('play', function() {
-        if (window.AndroidBridge) window.AndroidBridge.onStateChange(1);
-      });
-      v.addEventListener('playing', function() {
-        if (window.AndroidBridge) window.AndroidBridge.onStateChange(1);
-      });
-      v.addEventListener('pause', function() {
-        if (window.AndroidBridge) window.AndroidBridge.onStateChange(2);
-      });
-      v.addEventListener('ended', function() {
-        if (window.AndroidBridge) window.AndroidBridge.onStateChange(0);
-      });
+      if (!v.__myTubeListenersAttached) {
+        v.__myTubeListenersAttached = true;
+        v.addEventListener('play', function() {
+          if (window.AndroidBridge) window.AndroidBridge.onStateChange(1);
+        });
+        v.addEventListener('playing', function() {
+          if (window.AndroidBridge) window.AndroidBridge.onStateChange(1);
+        });
+        v.addEventListener('pause', function() {
+          if (window.AndroidBridge) window.AndroidBridge.onStateChange(2);
+        });
+        v.addEventListener('ended', function() {
+          if (window.AndroidBridge) window.AndroidBridge.onStateChange(0);
+        });
+      }
       if (!readyNotified) {
         readyNotified = true;
         if (window.AndroidBridge) window.AndroidBridge.onReady();
       }
+    }
+
+    // Ensure initial autoplay starts cleanly on both Watch and Shorts
+    if (v.paused && !v.ended && playAttemptCount < 6 && v.currentTime < 0.25) {
+      playAttemptCount++;
       try {
         var playPromise = v.play();
-        if (playPromise && playPromise.catch) playPromise.catch(function(){});
+        if (playPromise && playPromise.catch) {
+          playPromise.catch(function() {
+            // Try clicking YouTube's play button if browser requires gesture
+            var bigPlay = document.querySelector('.ytp-large-play-button, .ytp-play-button, button[aria-label="Play"], button[aria-label="Phát"]');
+            if (bigPlay) bigPlay.click();
+          });
+        }
       } catch (e) {}
     }
 
-    // Dismiss YouTube unmute / play overlay buttons automatically if shown
+    // Auto-dismiss unmute / skip-ad overlays
     try {
       var unmuteBtn = document.querySelector('.ytp-unmute');
       if (unmuteBtn && unmuteBtn.offsetParent !== null && !desiredMuted) {
@@ -611,7 +755,7 @@ private fun buildDirectYouTubeHookJs(
   }
 
   window.myTubePlay = function() {
-    var v = getVideo();
+    var v = getActiveVideo();
     if (v) {
       try {
         var p = v.play();
@@ -621,25 +765,25 @@ private fun buildDirectYouTubeHookJs(
   };
 
   window.myTubePause = function() {
-    var v = getVideo();
+    var v = getActiveVideo();
     if (v) { try { v.pause(); } catch (e) {} }
   };
 
   window.myTubeSeekTo = function(sec) {
-    var v = getVideo();
+    var v = getActiveVideo();
     if (v) { try { v.currentTime = sec; } catch (e) {} }
   };
 
   window.myTubeSetRate = function(rate) {
     desiredRate = rate;
-    var v = getVideo();
+    var v = getActiveVideo();
     if (v) { try { v.playbackRate = rate; } catch (e) {} }
   };
 
   window.myTubeSetVolume = function(vol, muted) {
     desiredVol = Math.max(0, Math.min(1, vol / 100.0));
     desiredMuted = !!muted;
-    var v = getVideo();
+    var v = getActiveVideo();
     if (v) {
       try {
         v.volume = desiredVol;

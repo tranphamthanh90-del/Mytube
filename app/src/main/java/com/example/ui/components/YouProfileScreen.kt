@@ -26,17 +26,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,6 +69,7 @@ import com.example.R
 import com.example.data.model.TimestampNote
 import com.example.data.model.VideoItem
 import com.example.ui.MyTubeUiState
+import com.example.ui.theme.EmeraldAccent
 import com.example.ui.theme.LocalMyTubePalette
 import com.example.ui.theme.RoseBright
 
@@ -81,6 +85,8 @@ fun YouTubeProfileYouScreen(
     state: MyTubeUiState,
     onPickAvatarPhoto: () -> Unit,
     onUpdateProfile: (String, String, String?) -> Unit,
+    onGoogleSignIn: () -> Unit,
+    onGoogleSignOut: () -> Unit,
     onSelectVideo: (VideoItem) -> Unit,
     onToggleFavorite: (VideoItem) -> Unit,
     onRemoveFromQueue: (String) -> Unit,
@@ -97,10 +103,14 @@ fun YouTubeProfileYouScreen(
     val palette = LocalMyTubePalette.current
     var selectedFilter by remember { mutableStateOf(LibraryFilter.ALL) }
     var showEditProfileDialog by remember { mutableStateOf(false) }
-    var showGoogleLinkInfoDialog by remember { mutableStateOf(false) }
+    var showGoogleAccountDialog by remember { mutableStateOf(false) }
     var showRecapBanner by remember { mutableStateOf(true) }
     var expandedLikedList by remember { mutableStateOf(false) }
     var expandedNotesList by remember { mutableStateOf(false) }
+
+    val googleAccount = state.googleAccount
+    val isSignedIn = googleAccount != null
+    val effectiveAvatar = state.userProfile.avatarUri ?: googleAccount?.photoUrl
 
     Column(
         modifier = modifier
@@ -109,7 +119,7 @@ fun YouTubeProfileYouScreen(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Profile Header (matches YouTube "Bạn" tab screenshot!)
+        // 1. Profile Header (YouTube "Bạn" tab)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -128,9 +138,9 @@ fun YouTubeProfileYouScreen(
                     .testTag("profile_avatar_button"),
                 contentAlignment = Alignment.Center
             ) {
-                if (!state.userProfile.avatarUri.isNullOrBlank()) {
+                if (!effectiveAvatar.isNullOrBlank()) {
                     AsyncImage(
-                        model = state.userProfile.avatarUri,
+                        model = effectiveAvatar,
                         contentDescription = stringResource(R.string.cd_profile_avatar),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -174,16 +184,35 @@ fun YouTubeProfileYouScreen(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = state.userProfile.handle,
+                    text = googleAccount?.email ?: state.userProfile.handle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (isSignedIn) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CloudDone,
+                            contentDescription = null,
+                            tint = EmeraldAccent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.google_connected_badge),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = EmeraldAccent
+                        )
+                    }
+                }
             }
         }
 
-        // 2. Two Pill Action Buttons (Edit Profile + Link Google Account)
+        // 2. Two Pill Action Buttons (Edit Profile + Real Google Sign-In / Account Management)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -220,30 +249,49 @@ fun YouTubeProfileYouScreen(
             }
 
             Surface(
-                onClick = { showGoogleLinkInfoDialog = true },
+                onClick = {
+                    if (isSignedIn) {
+                        showGoogleAccountDialog = true
+                    } else if (!state.isSigningInGoogle) {
+                        onGoogleSignIn()
+                    }
+                },
+                enabled = !state.isSigningInGoogle,
                 shape = RoundedCornerShape(50),
-                color = palette.cardBg,
-                contentColor = palette.textPrimary,
-                border = BorderStroke(1.dp, palette.cardBorder),
+                color = if (isSignedIn) palette.cardBg else palette.accentBg,
+                contentColor = if (isSignedIn) palette.textPrimary else palette.accentOnBg,
+                border = if (isSignedIn) BorderStroke(1.dp, palette.cardBorder) else null,
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
-                    .testTag("link_google_account_button")
+                    .testTag("google_sign_in_button")
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.AccountCircle,
-                        contentDescription = null,
-                        tint = palette.accentText,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    if (state.isSigningInGoogle) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = palette.accentOnBg
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.AccountCircle,
+                            contentDescription = null,
+                            tint = if (isSignedIn) EmeraldAccent else palette.accentOnBg,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = stringResource(R.string.action_link_google),
+                        text = if (isSignedIn) {
+                            stringResource(R.string.action_google_account)
+                        } else {
+                            stringResource(R.string.action_sign_in_google)
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -253,9 +301,13 @@ fun YouTubeProfileYouScreen(
             }
         }
 
-        // 3. Summary / Backup Card (matches Screenshot 1's rounded banner card!)
+        // 3. Cloud Sync & Activity Summary Card
         if (showRecapBanner) {
             Surface(
+                onClick = {
+                    if (!isSignedIn && !state.isSigningInGoogle) onGoogleSignIn()
+                    else if (isSignedIn) showGoogleAccountDialog = true
+                },
                 shape = RoundedCornerShape(16.dp),
                 color = palette.cardBg,
                 border = BorderStroke(1.dp, palette.cardBorder),
@@ -271,13 +323,16 @@ fun YouTubeProfileYouScreen(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(palette.accentBg.copy(alpha = 0.16f)),
+                            .background(
+                                if (isSignedIn) EmeraldAccent.copy(alpha = 0.16f)
+                                else palette.accentBg.copy(alpha = 0.16f)
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.CloudOff,
+                            imageVector = if (isSignedIn) Icons.Filled.CloudDone else Icons.Filled.CloudUpload,
                             contentDescription = null,
-                            tint = palette.accentText,
+                            tint = if (isSignedIn) EmeraldAccent else palette.accentText,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -287,7 +342,11 @@ fun YouTubeProfileYouScreen(
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
-                            text = stringResource(R.string.profile_local_sync_title),
+                            text = if (isSignedIn) {
+                                stringResource(R.string.profile_cloud_synced_title)
+                            } else {
+                                stringResource(R.string.profile_sign_in_prompt_title)
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = palette.textPrimary
@@ -318,7 +377,7 @@ fun YouTubeProfileYouScreen(
             }
         }
 
-        // 4. "Video đã xem >" Horizontal Scrolling Shelf (matches Screenshot 1!)
+        // 4. "Video đã xem >" Horizontal Scrolling Shelf
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -405,7 +464,7 @@ fun YouTubeProfileYouScreen(
 
         HorizontalDivider(color = palette.cardBorder.copy(alpha = 0.5f))
 
-        // 5. "Thư viện" Section with Filter Chips & Stacked Playlist Cards (matches Screenshot 1!)
+        // 5. "Thư viện" Section with Filter Chips & Stacked Playlist Cards
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 text = stringResource(R.string.section_library),
@@ -441,7 +500,6 @@ fun YouTubeProfileYouScreen(
                 }
             }
 
-            // Stacked Playlist Row: Video đã thích
             if (selectedFilter == LibraryFilter.ALL || selectedFilter == LibraryFilter.LIKED) {
                 StackedLibraryPlaylistRow(
                     title = stringResource(R.string.library_liked_videos),
@@ -470,7 +528,6 @@ fun YouTubeProfileYouScreen(
                 }
             }
 
-            // Stacked Playlist Row: Hàng đợi phát
             if (selectedFilter == LibraryFilter.ALL || selectedFilter == LibraryFilter.PLAYLISTS) {
                 StackedLibraryPlaylistRow(
                     title = stringResource(R.string.library_queue_playlist),
@@ -498,7 +555,6 @@ fun YouTubeProfileYouScreen(
                 }
             }
 
-            // Stacked Playlist Row: Ghi chú theo giây
             if (selectedFilter == LibraryFilter.ALL || selectedFilter == LibraryFilter.NOTES) {
                 StackedLibraryPlaylistRow(
                     title = stringResource(R.string.section_notes_title),
@@ -587,33 +643,50 @@ fun YouTubeProfileYouScreen(
         )
     }
 
-    // Honest Google Account Link Status & Local Backup/Restore Dialog
-    if (showGoogleLinkInfoDialog) {
+    // Signed-In Google Account Management & Backup Dialog
+    if (showGoogleAccountDialog && googleAccount != null) {
         AlertDialog(
-            onDismissRequest = { showGoogleLinkInfoDialog = false },
+            onDismissRequest = { showGoogleAccountDialog = false },
             containerColor = palette.modalBg,
             titleContentColor = palette.textPrimary,
             textContentColor = palette.textPrimary,
             title = {
                 Text(
-                    text = stringResource(R.string.google_link_dialog_title),
+                    text = stringResource(R.string.action_google_account),
                     fontWeight = FontWeight.Bold
                 )
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = googleAccount.displayName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.textPrimary
+                        )
+                        if (!googleAccount.email.isNullOrBlank()) {
+                            Text(
+                                text = googleAccount.email,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textMuted
+                            )
+                        }
+                    }
+
                     Text(
-                        text = stringResource(R.string.google_link_requires_firebase_desc),
+                        text = stringResource(R.string.google_cloud_sync_active_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textMuted
                     )
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         MyTubeOutlineButton(
                             onClick = {
-                                showGoogleLinkInfoDialog = false
+                                showGoogleAccountDialog = false
                                 onExportBackup()
                             },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
@@ -633,7 +706,7 @@ fun YouTubeProfileYouScreen(
                         }
                         MyTubeOutlineButton(
                             onClick = {
-                                showGoogleLinkInfoDialog = false
+                                showGoogleAccountDialog = false
                                 onImportBackup()
                             },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
@@ -652,10 +725,32 @@ fun YouTubeProfileYouScreen(
                             )
                         }
                     }
+
+                    MyTubeOutlineButton(
+                        onClick = {
+                            showGoogleAccountDialog = false
+                            onGoogleSignOut()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("google_sign_out_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = null,
+                            tint = RoseBright,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_sign_out_google),
+                            color = RoseBright
+                        )
+                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showGoogleLinkInfoDialog = false }) {
+                TextButton(onClick = { showGoogleAccountDialog = false }) {
                     Text(stringResource(R.string.cd_close), color = palette.accentText)
                 }
             }
@@ -683,7 +778,6 @@ private fun StackedLibraryPlaylistRow(
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Layered YouTube Playlist Card Stack (matches Screenshot 1!)
         Column(
             modifier = Modifier.width(140.dp),
             horizontalAlignment = Alignment.CenterHorizontally

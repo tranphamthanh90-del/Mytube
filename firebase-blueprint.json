@@ -1,0 +1,172 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated MyTube user profile synced to Cloud Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name (1-80 characters)."
+        },
+        "handle": {
+          "type": "string",
+          "description": "User channel handle starting with @ (1-60 characters)."
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "Optional remote HTTPS avatar photo URL (max 1000 characters)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "displayName", "handle", "createdAt", "updatedAt"]
+    },
+    "SearchHistoryEntry": {
+      "title": "SearchHistoryEntry",
+      "description": "A YouTube search query saved by the user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "query": {
+          "type": "string",
+          "description": "Search query text (1-200 characters)."
+        },
+        "thumbnailUrl": {
+          "type": "string",
+          "description": "Optional thumbnail URL of the matched video (max 1000 characters)."
+        },
+        "searchedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest search via FieldValue.serverTimestamp()."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "query", "searchedAt", "createdAt", "updatedAt"]
+    },
+    "SavedVideo": {
+      "title": "SavedVideo",
+      "description": "A user's liked video, queued video, or watch history entry.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "videoId": {
+          "type": "string",
+          "description": "11-character YouTube video ID."
+        },
+        "bucket": {
+          "type": "string",
+          "enum": ["FAVORITE", "QUEUE", "HISTORY"],
+          "description": "Library bucket category."
+        },
+        "title": {
+          "type": "string",
+          "description": "Video title (1-300 characters)."
+        },
+        "author": {
+          "type": "string",
+          "description": "Channel or author name (1-160 characters)."
+        },
+        "thumbnail": {
+          "type": "string",
+          "description": "Thumbnail URL (1-1000 characters)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "videoId", "bucket", "title", "author", "thumbnail", "createdAt", "updatedAt"]
+    },
+    "TimestampNote": {
+      "title": "TimestampNote",
+      "description": "A pinned timestamp note on a YouTube video.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "videoId": {
+          "type": "string",
+          "description": "11-character YouTube video ID."
+        },
+        "videoTitle": {
+          "type": "string",
+          "description": "Title of the video (1-300 characters)."
+        },
+        "timeSeconds": {
+          "type": "integer",
+          "description": "Pinned timestamp in seconds (0-86400)."
+        },
+        "text": {
+          "type": "string",
+          "description": "User note text (1-500 characters)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "videoId", "videoTitle", "timeSeconds", "text", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile document scoped to the authenticated user."
+    },
+    "/users/{userId}/searchHistory/{entryId}": {
+      "schema": { "$ref": "#/entities/SearchHistoryEntry" },
+      "description": "User's synced YouTube search history."
+    },
+    "/users/{userId}/savedVideos/{docId}": {
+      "schema": { "$ref": "#/entities/SavedVideo" },
+      "description": "User's synced liked videos, playback queue, and watch history."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/TimestampNote" },
+      "description": "User's synced timestamp notes."
+    }
+  }
+}

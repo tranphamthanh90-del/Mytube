@@ -73,6 +73,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -102,22 +103,28 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.ActiveTab
 import com.example.data.model.VideoItem
 import com.example.data.model.extractYouTubeId
+import com.example.data.remote.attemptAutoSignIn
+import com.example.data.remote.onGoogleSignInClicked
+import com.example.data.remote.signOutGoogleAccount
 import com.example.ui.components.AmoledDimOverlay
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.MyTubeAtmosphereBackground
 import com.example.ui.components.MyTubeTextField
 import com.example.ui.components.PlaybackToolsBottomSheet
 import com.example.ui.components.QueueUpNextSection
+import com.example.ui.components.RelatedUpNextSection
 import com.example.ui.components.SettingsDialog
 import com.example.ui.components.YouTubeHomeTrendingScreen
 import com.example.ui.components.YouTubePlayerErrorOverlay
 import com.example.ui.components.YouTubeProfileYouScreen
+import com.example.ui.components.YouTubeSearchHistoryPanel
 import com.example.ui.components.YouTubeShortsScreen
 import com.example.ui.components.YouTubeWatchControls
 import com.example.ui.player.InAppYouTubeSearchWebView
@@ -126,6 +133,9 @@ import com.example.ui.theme.AmberTimer
 import com.example.ui.theme.LocalMyTubePalette
 import com.example.ui.theme.MyTubeTheme
 import com.example.ui.theme.RoseSoft
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -160,6 +170,73 @@ fun MyTubeApp(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    // Observe real FirebaseAuth state + attempt silent Google auto sign-in on startup
+    DisposableEffect(Unit) {
+        val auth = try {
+            Firebase.auth
+        } catch (_: Exception) {
+            null
+        }
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            viewModel.onGoogleUserChanged(firebaseAuth.currentUser, showWelcomeToast = false)
+        }
+        auth?.addAuthStateListener(listener)
+        onDispose {
+            auth?.removeAuthStateListener(listener)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        try {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = { user ->
+                    viewModel.onGoogleUserChanged(user, showWelcomeToast = false)
+                },
+                onUnauthenticated = {
+                    // Stay cleanly in local browsing mode until user taps Sign in with Google
+                },
+                scope = scope
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    val handleGoogleSignIn: () -> Unit = {
+        viewModel.setSigningInGoogle(true)
+        onGoogleSignInClicked(
+            context = context,
+            credentialManager = credentialManager,
+            onAuthSuccess = { user ->
+                viewModel.onGoogleUserChanged(user, showWelcomeToast = true)
+            },
+            onAuthError = { msg ->
+                viewModel.setSigningInGoogle(false)
+                viewModel.notify(msg)
+            },
+            scope = scope,
+            onAuthCancelled = {
+                viewModel.setSigningInGoogle(false)
+            }
+        )
+    }
+
+    val handleGoogleSignOut: () -> Unit = {
+        signOutGoogleAccount(
+            credentialManager = credentialManager,
+            scope = scope,
+            beforeSignOut = {
+                viewModel.stopCloudSync()
+            },
+            onSignOutComplete = {
+                viewModel.onGoogleUserChanged(null)
+                viewModel.notify("Đã đăng xuất tài khoản Google")
+            }
+        )
+    }
 
     var searchExpanded by remember { mutableStateOf(false) }
     var showToolsSheet by remember { mutableStateOf(false) }
@@ -170,12 +247,18 @@ fun MyTubeApp(
     var miniVideoRect by remember { mutableStateOf(Rect.Zero) }
     var swipeDragOffsetPx by remember { mutableFloatStateOf(0f) }
 
-    val showExpandedPlayer = state.hasActivePlayback && !isInPipMode && !state.isPlayerMinimized && state.activeSearchQuery == null
+    val showExpandedPlayer = state.hasActivePlayback &&
+        !isInPipMode &&
+        !state.isPlayerMinimized &&
+        !searchExpanded &&
+        state.activeSearchQuery == null
     val showMiniPlayer = state.hasActivePlayback && !isInPipMode && !showExpandedPlayer
 
     BackHandler(enabled = !isInPipMode && (searchExpanded || state.activeSearchQuery != null || showExpandedPlayer)) {
-        if (state.activeSearchQuery != null || searchExpanded) {
+        if (state.activeSearchQuery != null) {
             viewModel.clearSearchResults()
+        } else if (searchExpanded) {
+            viewModel.updateUrlInput("")
             searchExpanded = false
         } else if (showExpandedPlayer) {
             viewModel.minimizePlayer()
@@ -276,6 +359,8 @@ fun MyTubeApp(
         }
     }
 
+    val effectiveNavAvatar = state.userProfile.avatarUri ?: state.googleAccount?.photoUrl
+
     MyTubeTheme(themeId = state.settings.themeId) {
         val palette = LocalMyTubePalette.current
 
@@ -313,7 +398,7 @@ fun MyTubeApp(
                                                 NavTabIcon(
                                                     dest = dest,
                                                     selected = selected,
-                                                    avatarUri = state.userProfile.avatarUri
+                                                    avatarUri = effectiveNavAvatar
                                                 )
                                             },
                                             label = {
@@ -344,10 +429,16 @@ fun MyTubeApp(
                                     isAddingUrl = state.isAddingUrl || state.isSearching,
                                     sleepSeconds = state.sleepSeconds,
                                     showPipAction = state.hasActivePlayback,
-                                    onQueryChange = viewModel::updateUrlInput,
+                                    onQueryChange = { newText ->
+                                        viewModel.updateUrlInput(newText)
+                                        if (state.activeSearchQuery != null && newText != state.activeSearchQuery) {
+                                            viewModel.clearSearchResults()
+                                        }
+                                    },
                                     onToggleSearch = {
                                         if (searchExpanded) {
                                             viewModel.clearSearchResults()
+                                            viewModel.updateUrlInput("")
                                             focusManager.clearFocus()
                                             keyboardController?.hide()
                                             searchExpanded = false
@@ -421,19 +512,22 @@ fun MyTubeApp(
                                                     .weight(0.38f)
                                                     .verticalScroll(rememberScrollState())
                                             ) {
-                                                QueueUpNextSection(
+                                                RelatedUpNextSection(
                                                     state = state,
-                                                    onSelectVideo = { viewModel.selectVideo(it) },
+                                                    onPlayRelated = viewModel::playTrendingVideo,
+                                                    onAddRelatedToQueue = viewModel::addTrendingToQueue,
+                                                    onSelectQueueVideo = { viewModel.selectVideo(it) },
                                                     onRemoveFromQueue = viewModel::removeFromQueue
                                                 )
                                             }
                                         }
                                     } else {
-                                        // Mobile Expanded Watch Mode: Sticky 16:9 Stage + Watch Controls + Up-Next Queue
+                                        // Mobile Expanded Watch Mode: Taller stage for Shorts, 16:9 for regular videos
+                                        val stageAspect = if (state.currentVideo.isShort) 4f / 3f else 16f / 9f
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .aspectRatio(16f / 9f)
+                                                .aspectRatio(stageAspect)
                                                 .background(Color.Black)
                                                 .onGloballyPositioned { coords ->
                                                     val r = coords.boundsInRoot()
@@ -494,9 +588,11 @@ fun MyTubeApp(
                                                 }
                                             )
 
-                                            QueueUpNextSection(
+                                            RelatedUpNextSection(
                                                 state = state,
-                                                onSelectVideo = { viewModel.selectVideo(it) },
+                                                onPlayRelated = viewModel::playTrendingVideo,
+                                                onAddRelatedToQueue = viewModel::addTrendingToQueue,
+                                                onSelectQueueVideo = { viewModel.selectVideo(it) },
                                                 onRemoveFromQueue = viewModel::removeFromQueue
                                             )
 
@@ -504,7 +600,7 @@ fun MyTubeApp(
                                         }
                                     }
                                 } else {
-                                    // BROWSE / SEARCH MODE (Home Trending, Shorts, Queue, You/Profile, or Search Results)
+                                    // BROWSE / SEARCH MODE (Search History, Search Results, Home Trending, Shorts, Queue, You/Profile)
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
@@ -529,6 +625,22 @@ fun MyTubeApp(
                                                     searchExpanded = false
                                                 },
                                                 modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else if (searchExpanded) {
+                                            // YouTube-style Saved Search History Screen
+                                            YouTubeSearchHistoryPanel(
+                                                currentInput = state.urlInput,
+                                                history = state.searchHistory,
+                                                onSelectQuery = { selectedQuery ->
+                                                    focusManager.clearFocus()
+                                                    keyboardController?.hide()
+                                                    viewModel.searchYouTube(selectedQuery)
+                                                },
+                                                onFillQuery = { filledQuery ->
+                                                    viewModel.updateUrlInput(filledQuery)
+                                                },
+                                                onDeleteQuery = viewModel::deleteSearchHistoryItem,
+                                                onClearAll = viewModel::clearSearchHistory
                                             )
                                         } else {
                                             when (state.activeTab) {
@@ -589,6 +701,8 @@ fun MyTubeApp(
                                                             )
                                                         },
                                                         onUpdateProfile = viewModel::updateProfile,
+                                                        onGoogleSignIn = handleGoogleSignIn,
+                                                        onGoogleSignOut = handleGoogleSignOut,
                                                         onSelectVideo = { viewModel.selectVideo(it) },
                                                         onToggleFavorite = viewModel::toggleFavorite,
                                                         onRemoveFromQueue = viewModel::removeFromQueue,
@@ -653,7 +767,7 @@ fun MyTubeApp(
                                                     NavTabIcon(
                                                         dest = dest,
                                                         selected = selected,
-                                                        avatarUri = state.userProfile.avatarUri
+                                                        avatarUri = effectiveNavAvatar
                                                     )
                                                 },
                                                 label = {
@@ -757,6 +871,7 @@ fun MyTubeApp(
                 ) {
                     YouTubeWebPlayer(
                         videoId = state.currentVideo.id,
+                        isShort = state.currentVideo.isShort,
                         useNoCookie = state.settings.useNoCookie,
                         quality = state.settings.quality,
                         playbackRate = state.playbackRate,

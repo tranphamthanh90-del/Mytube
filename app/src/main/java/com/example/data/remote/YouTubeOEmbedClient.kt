@@ -82,21 +82,102 @@ class YouTubeOEmbedClient(
         }
     }
 
+    /**
+     * Fetches related / up-next videos closely matching the currently playing video.
+     * Primary: YouTube InnerTube /youtubei/v1/next (official Watch Next recommendations).
+     * Fallback: Contextual InnerTube search derived from video title & channel.
+     */
+    suspend fun fetchRelatedVideos(
+        videoId: String,
+        title: String,
+        author: String,
+        limit: Int = 18
+    ): List<TrendingVideo> = withContext(Dispatchers.IO) {
+        val nextResults = fetchInnerTubeWatchNext(videoId, limit)
+            .filterNot { it.id == videoId }
+        if (nextResults.size >= 4) {
+            return@withContext nextResults
+        }
+
+        val cleanedQuery = buildRelatedQuery(title, author)
+        val searchFallback = if (cleanedQuery.isNotBlank()) {
+            searchTrendingViaInnerTube(cleanedQuery, limit = limit + 4, shortsOnly = false)
+                .filterNot { it.id == videoId }
+        } else {
+            emptyList()
+        }
+
+        val merged = LinkedHashMap<String, TrendingVideo>()
+        nextResults.forEach { merged[it.id] = it }
+        searchFallback.forEach { if (!merged.containsKey(it.id)) merged[it.id] = it }
+        merged.values.take(limit)
+    }
+
+    private fun buildRelatedQuery(title: String, author: String): String {
+        val cleanedTitle = title
+            .replace(Regex("#\\S+"), " ")
+            .replace(Regex("[\\[\\](){}|•]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val words = cleanedTitle.split(" ").filter { it.length > 1 }.take(6)
+        val cleanAuthor = author
+            .substringBefore("•")
+            .replace("YouTube Shorts", "", ignoreCase = true)
+            .replace("YouTube", "", ignoreCase = true)
+            .trim()
+        return listOf(words.joinToString(" "), cleanAuthor)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .trim()
+    }
+
+    private fun fetchInnerTubeWatchNext(videoId: String, limit: Int): List<TrendingVideo> {
+        return try {
+            val payload = JSONObject().apply {
+                put("context", buildWebContext())
+                put("videoId", videoId)
+            }
+            val request = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/next?prettyPrint=false")
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .header("User-Agent", desktopUserAgent)
+                .header("Origin", "https://www.youtube.com")
+                .header("Referer", "https://www.youtube.com/watch?v=$videoId")
+                .header("Accept-Language", "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7")
+                .header("X-YouTube-Client-Name", "1")
+                .header("X-YouTube-Client-Version", "2.20250201.00.00")
+                .build()
+
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return emptyList()
+                val body = response.body?.string() ?: return emptyList()
+                val root = JSONObject(body)
+                val results = ArrayList<TrendingVideo>()
+                val seenIds = HashSet<String>().apply { add(videoId) }
+                val secondary = root.optJSONObject("contents")
+                    ?.optJSONObject("twoColumnWatchNextResults")
+                    ?.optJSONObject("secondaryResults")
+                    ?: root
+                collectTrendingRenderers(secondary, results, seenIds, limit, forceShort = false)
+                results
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     suspend fun fetchTrendingFeed(
         category: TrendingCategory,
         limit: Int = 24
     ): List<TrendingVideo> = withContext(Dispatchers.IO) {
-        // Try official YouTube FEtrending browse feed first for ALL, MUSIC, GAMING
         if (category == TrendingCategory.ALL || category.browseParams != null) {
             val browseResults = fetchInnerTubeBrowse("FEtrending", category.browseParams, limit)
             if (browseResults.isNotEmpty()) return@withContext browseResults
         }
 
-        // Fallback & category-specific live InnerTube search (News, Sports, Entertainment, etc.)
         val searchResults = searchTrendingViaInnerTube(category.fallbackQuery, limit = limit, shortsOnly = false)
         if (searchResults.isNotEmpty()) return@withContext searchResults
 
-        // Final fallback: Desktop HTML search parser
         searchViaDesktopHtml(category.fallbackQuery, limit).map {
             TrendingVideo(
                 id = it.id,
@@ -126,11 +207,9 @@ class YouTubeOEmbedClient(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext emptyList()
 
-        // Primary: YouTube InnerTube JSON API (fast, pure JSON, works for all Vietnamese queries)
         val innerTubeResults = searchViaInnerTube(trimmed, limit)
         if (innerTubeResults.isNotEmpty()) return@withContext innerTubeResults
 
-        // Fallback: Desktop HTML ytInitialData parser with consent bypass cookie
         searchViaDesktopHtml(trimmed, limit)
     }
 
@@ -183,8 +262,8 @@ class YouTubeOEmbedClient(
                 put("context", buildWebContext())
                 put("query", query)
                 if (shortsOnly) {
-                    // YouTube search filter for short videos (<4 min)
-                    put("params", "EgIYAQ%3D%3D")
+                    // Raw base64 YouTube search filter for short videos (<4 min)
+                    put("params", "EgIYAQ==")
                 }
             }
 
@@ -324,7 +403,7 @@ class YouTubeOEmbedClient(
         if (out.size >= limit || node == null) return
         when (node) {
             is JSONObject -> {
-                // 1. Standard / Trending Video renderers
+                // 1. Standard / Watch-Next / Trending Video renderers
                 val videoRenderer = node.optJSONObject("videoRenderer")
                     ?: node.optJSONObject("videoWithContextRenderer")
                     ?: node.optJSONObject("compactVideoRenderer")
@@ -367,7 +446,51 @@ class YouTubeOEmbedClient(
                     }
                 }
 
-                // 2. YouTube Shorts renderers (reelItemRenderer / shortsLockupViewModel)
+                // 2. Newer YouTube Watch-Next lockupViewModel (used heavily by /youtubei/v1/next!)
+                val lockup = node.optJSONObject("lockupViewModel")
+                if (lockup != null) {
+                    val contentId = lockup.optString("contentId", "")
+                    val contentType = lockup.optString("contentType", "")
+                    val isVideoLockup = contentType.isEmpty() || contentType.contains("VIDEO", ignoreCase = true)
+                    if (isVideoLockup && contentId.length == 11 && seenIds.add(contentId)) {
+                        val metaObj = lockup.optJSONObject("metadata")
+                            ?.optJSONObject("lockupMetadataViewModel")
+                        val title = metaObj?.optJSONObject("title")?.optString("content", "")
+                            ?.takeIf { it.isNotBlank() }
+                            ?: "Video YouTube ($contentId)"
+                        val metaRows = metaObj?.optJSONObject("metadata")
+                            ?.optJSONObject("contentMetadataViewModel")
+                            ?.optJSONArray("metadataRows")
+                        val rowParts = mutableListOf<String>()
+                        if (metaRows != null) {
+                            for (r in 0 until metaRows.length()) {
+                                val parts = metaRows.optJSONObject(r)?.optJSONArray("metadataParts") ?: continue
+                                for (p in 0 until parts.length()) {
+                                    val txt = parts.optJSONObject(p)?.optJSONObject("text")?.optString("content", "")
+                                    if (!txt.isNullOrBlank()) rowParts.add(txt)
+                                }
+                            }
+                        }
+                        val author = rowParts.firstOrNull() ?: "YouTube"
+                        val meta = rowParts.drop(1).joinToString(" • ")
+                        val duration = extractLockupDuration(lockup)
+                        val isShort = forceShort || title.contains("#shorts", ignoreCase = true)
+                        out.add(
+                            TrendingVideo(
+                                id = contentId,
+                                title = title,
+                                author = author,
+                                thumbnail = "https://i.ytimg.com/vi/$contentId/hqdefault.jpg",
+                                durationText = if (isShort && duration.isBlank()) "SHORTS" else duration,
+                                metaText = meta,
+                                isShort = isShort
+                            )
+                        )
+                        if (out.size >= limit) return
+                    }
+                }
+
+                // 3. YouTube Shorts renderers (reelItemRenderer / shortsLockupViewModel)
                 val reelRenderer = node.optJSONObject("reelItemRenderer")
                 if (reelRenderer != null) {
                     val id = reelRenderer.optString("videoId", "")
@@ -395,7 +518,11 @@ class YouTubeOEmbedClient(
                     val id = shortsLockup.optJSONObject("onTap")
                         ?.optJSONObject("innertubeCommand")
                         ?.optJSONObject("reelWatchEndpoint")
-                        ?.optString("videoId", "") ?: ""
+                        ?.optString("videoId", "")
+                        ?.takeIf { it.length == 11 }
+                        ?: shortsLockup.optString("entityId", "")
+                            .removePrefix("shorts-shelf-item-")
+                            .take(11)
                     if (id.length == 11 && seenIds.add(id)) {
                         val title = shortsLockup.optJSONObject("overlayMetadata")
                             ?.optJSONObject("primaryText")
@@ -433,6 +560,24 @@ class YouTubeOEmbedClient(
                 }
             }
         }
+    }
+
+    private fun extractLockupDuration(lockup: JSONObject): String {
+        val overlays = lockup.optJSONObject("contentImage")
+            ?.optJSONObject("thumbnailViewModel")
+            ?.optJSONArray("overlays") ?: return ""
+        for (i in 0 until overlays.length()) {
+            val badges = overlays.optJSONObject(i)
+                ?.optJSONObject("thumbnailOverlayBadgeViewModel")
+                ?.optJSONArray("thumbnailBadges") ?: continue
+            for (b in 0 until badges.length()) {
+                val text = badges.optJSONObject(b)
+                    ?.optJSONObject("thumbnailBadgeViewModel")
+                    ?.optString("text", "")
+                if (!text.isNullOrBlank()) return text
+            }
+        }
+        return ""
     }
 
     private fun extractChannelAvatar(renderer: JSONObject): String? {
@@ -474,13 +619,19 @@ class YouTubeOEmbedClient(
                             ?: "YouTube"
                         val duration = extractRunsText(renderer.optJSONObject("lengthText"))
                         val displayAuthor = if (!duration.isNullOrBlank()) "$author • $duration" else author
+                        val navUrl = renderer.optJSONObject("navigationEndpoint")
+                            ?.optJSONObject("commandMetadata")
+                            ?.optJSONObject("webCommandMetadata")
+                            ?.optString("url", "") ?: ""
+                        val isShort = navUrl.contains("/shorts/") || title.contains("#shorts", ignoreCase = true)
                         out.add(
                             VideoItem(
                                 id = id,
                                 title = title,
                                 author = displayAuthor,
                                 thumbnail = "https://i.ytimg.com/vi/$id/hqdefault.jpg",
-                                addedAt = System.currentTimeMillis() - out.size * 10L
+                                addedAt = System.currentTimeMillis() - out.size * 10L,
+                                isShort = isShort
                             )
                         )
                         if (out.size >= limit) return

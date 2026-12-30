@@ -66,7 +66,7 @@
     <string name="settings_autoskip_title">Tự bỏ qua bài lỗi phát nhúng</string>
     <string name="settings_autoskip_desc">Tự chuyển sang bài kế tiếp sau 3,5 giây nếu video bị lỗi</string>
     <string name="settings_info_title">Thông tin ứng dụng</string>
-    <string name="settings_info_name">Tên ứng dụng: MyTube v1.4</string>
+    <string name="settings_info_name">Tên ứng dụng: MyTube v1.5</string>
     <string name="settings_info_header">Tiêu đề: MyTube by Mr. Trần Thành</string>
     <string name="settings_info_author">Tác giả: Trần Phạm Thành</string>
     <string name="error_switch_host">Đổi chế độ phát (%1$s)</string>
@@ -122,6 +122,20 @@
     <string name="placeholder_profile_handle">Mã kênh (@handle)...</string>
     <string name="action_pick_avatar">Chọn ảnh đại diện</string>
     <string name="action_save">Lưu</string>
-    <string name="google_link_dialog_title">Liên kết tài khoản Google</string>
-    <string name="google_link_requires_firebase_desc">Tính năng đăng nhập và đồng bộ tài khoản Google đám mây cần bật thiết lập Firebase trong AI Studio. Hiện tại dữ liệu của bạn đang lưu an toàn trên máy và bạn có thể sao lưu/khôi phục bằng tệp JSON bên dưới:</string>
+    <string name="action_sign_in_google">Đăng nhập Google</string>
+    <string name="action_google_account">Tài khoản Google</string>
+    <string name="action_sign_out_google">Đăng xuất tài khoản Google</string>
+    <string name="google_connected_badge">Đã đồng bộ Google</string>
+    <string name="profile_cloud_synced_title">Đã kết nối &amp; Đồng bộ đám mây</string>
+    <string name="profile_sign_in_prompt_title">Đăng nhập Google để đồng bộ dữ liệu</string>
+    <string name="google_cloud_sync_active_desc">Lịch sử tìm kiếm, video đã thích, hàng đợi và ghi chú của bạn đang tự động đồng bộ an toàn với tài khoản Google này.</string>
+    <string name="section_search_history">Tìm kiếm gần đây</string>
+    <string name="action_clear_search_history">Xóa tất cả</string>
+    <string name="empty_search_history">Chưa có lịch sử tìm kiếm. Nhập từ khóa hoặc dán link YouTube phía trên.</string>
+    <string name="hint_press_search_to_find">Nhấn nút tìm kiếm để tìm \"%1$s\" trên YouTube</string>
+    <string name="cd_fill_search_query">Điền từ khóa vào ô tìm kiếm</string>
+    <string name="dialog_delete_search_history_desc">Xóa từ khóa này khỏi lịch sử tìm kiếm của bạn?</string>
+    <string name="chip_related_videos">Liên quan</string>
+    <string name="chip_queue_count">Hàng đợi (%1$d)</string>
+    <string name="loading_related_videos">Đang tải video liên quan...</string>
 </resources>

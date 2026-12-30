@@ -10,6 +10,9 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.data.model.SearchHistoryItem
 import com.example.data.model.TimestampNote
 import com.example.data.model.VideoItem
 import kotlinx.coroutines.flow.Flow
@@ -51,6 +54,14 @@ data class TimestampNoteEntity(
     val createdAt: Long
 )
 
+@Entity(tableName = "search_history")
+data class SearchHistoryEntity(
+    @PrimaryKey val normalizedQuery: String,
+    val displayQuery: String,
+    val thumbnailUrl: String?,
+    val searchedAt: Long
+)
+
 fun QueueVideoEntity.toModel() = VideoItem(id, title, author, thumbnail, addedAt)
 fun VideoItem.toQueueEntity() = QueueVideoEntity(id, title, author, thumbnail, addedAt)
 
@@ -64,6 +75,19 @@ fun VideoItem.toHistoryEntity(playedAt: Long = System.currentTimeMillis()) =
 fun TimestampNoteEntity.toModel() = TimestampNote(id, videoId, videoTitle, timeSeconds, text)
 fun TimestampNote.toEntity(createdAt: Long = System.currentTimeMillis()) =
     TimestampNoteEntity(id, videoId, videoTitle, time, text, createdAt)
+
+fun SearchHistoryEntity.toModel() = SearchHistoryItem(
+    query = displayQuery,
+    thumbnailUrl = thumbnailUrl,
+    searchedAt = searchedAt
+)
+
+fun SearchHistoryItem.toEntity() = SearchHistoryEntity(
+    normalizedQuery = query.trim().lowercase(),
+    displayQuery = query.trim(),
+    thumbnailUrl = thumbnailUrl,
+    searchedAt = searchedAt
+)
 
 @Dao
 interface MyTubeDao {
@@ -106,6 +130,9 @@ interface MyTubeDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertHistory(item: HistoryVideoEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertHistoryAll(items: List<HistoryVideoEntity>)
+
     @Query("DELETE FROM history_videos")
     suspend fun clearHistory()
 
@@ -123,6 +150,40 @@ interface MyTubeDao {
 
     @Query("DELETE FROM timestamp_notes")
     suspend fun clearNotes()
+
+    @Query("SELECT * FROM search_history ORDER BY searchedAt DESC LIMIT 40")
+    fun observeSearchHistory(): Flow<List<SearchHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSearchHistory(entry: SearchHistoryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSearchHistoryAll(entries: List<SearchHistoryEntity>)
+
+    @Query("UPDATE search_history SET thumbnailUrl = :thumbnailUrl WHERE normalizedQuery = :normalizedQuery")
+    suspend fun updateSearchThumbnail(normalizedQuery: String, thumbnailUrl: String)
+
+    @Query("DELETE FROM search_history WHERE normalizedQuery = :normalizedQuery")
+    suspend fun deleteSearchHistory(normalizedQuery: String)
+
+    @Query("DELETE FROM search_history")
+    suspend fun clearSearchHistory()
+}
+
+private val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `search_history` (
+                `normalizedQuery` TEXT NOT NULL,
+                `displayQuery` TEXT NOT NULL,
+                `thumbnailUrl` TEXT,
+                `searchedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`normalizedQuery`)
+            )
+            """.trimIndent()
+        )
+    }
 }
 
 @Database(
@@ -130,9 +191,10 @@ interface MyTubeDao {
         QueueVideoEntity::class,
         FavoriteVideoEntity::class,
         HistoryVideoEntity::class,
-        TimestampNoteEntity::class
+        TimestampNoteEntity::class,
+        SearchHistoryEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class MyTubeDatabase : RoomDatabase() {
@@ -148,7 +210,10 @@ abstract class MyTubeDatabase : RoomDatabase() {
                     context.applicationContext,
                     MyTubeDatabase::class.java,
                     "mytube_tpt.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

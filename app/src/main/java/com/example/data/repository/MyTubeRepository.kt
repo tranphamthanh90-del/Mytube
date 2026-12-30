@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import com.example.data.local.MyTubeDao
+import com.example.data.local.SearchHistoryEntity
 import com.example.data.local.SettingsDataStore
 import com.example.data.local.toEntity
 import com.example.data.local.toFavoriteEntity
@@ -11,6 +12,7 @@ import com.example.data.model.AppSettings
 import com.example.data.model.BackupPayload
 import com.example.data.model.DefaultCatalog
 import com.example.data.model.QualityId
+import com.example.data.model.SearchHistoryItem
 import com.example.data.model.ThemeId
 import com.example.data.model.TimestampNote
 import com.example.data.model.TrendingCategory
@@ -48,6 +50,9 @@ class MyTubeRepository(
     val notesFlow: Flow<List<TimestampNote>> =
         dao.observeNotes().map { list -> list.map { it.toModel() } }
 
+    val searchHistoryFlow: Flow<List<SearchHistoryItem>> =
+        dao.observeSearchHistory().map { list -> list.map { it.toModel() } }
+
     val settingsFlow: Flow<AppSettings> = settingsDataStore.settingsFlow
 
     val profileFlow: Flow<UserProfile> = settingsDataStore.profileFlow
@@ -60,14 +65,15 @@ class MyTubeRepository(
         }
     }
 
-    suspend fun resolveAndAddVideo(videoId: String): VideoItem {
+    suspend fun resolveAndAddVideo(videoId: String, isShort: Boolean = false): VideoItem {
         val meta = oEmbedClient.fetchMetadata(videoId)
         val item = VideoItem(
             id = videoId,
             title = meta.title,
             author = meta.author,
             thumbnail = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
-            addedAt = System.currentTimeMillis()
+            addedAt = System.currentTimeMillis(),
+            isShort = isShort
         )
         dao.upsertQueue(item.toQueueEntity())
         return item
@@ -81,6 +87,68 @@ class MyTubeRepository(
 
     suspend fun fetchShortsFeed(): List<TrendingVideo> =
         oEmbedClient.fetchShortsFeed()
+
+    suspend fun fetchRelatedVideos(video: VideoItem): List<TrendingVideo> =
+        oEmbedClient.fetchRelatedVideos(
+            videoId = video.id,
+            title = video.title,
+            author = video.author
+        )
+
+    suspend fun recordSearchHistory(query: String, thumbnailUrl: String? = null) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        dao.upsertSearchHistory(
+            SearchHistoryEntity(
+                normalizedQuery = trimmed.lowercase(),
+                displayQuery = trimmed,
+                thumbnailUrl = thumbnailUrl,
+                searchedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun updateSearchThumbnail(query: String, thumbnailUrl: String) {
+        val normalized = query.trim().lowercase()
+        if (normalized.isEmpty() || thumbnailUrl.isBlank()) return
+        dao.updateSearchThumbnail(normalized, thumbnailUrl)
+    }
+
+    suspend fun deleteSearchHistory(query: String) {
+        dao.deleteSearchHistory(query.trim().lowercase())
+    }
+
+    suspend fun clearSearchHistory() = dao.clearSearchHistory()
+
+    suspend fun mergeCloudSearchHistory(items: List<SearchHistoryItem>) {
+        if (items.isNotEmpty()) {
+            dao.upsertSearchHistoryAll(items.map { it.toEntity() })
+        }
+    }
+
+    suspend fun mergeCloudFavorites(items: List<VideoItem>) {
+        if (items.isNotEmpty()) {
+            dao.upsertFavoritesAll(items.map { it.toFavoriteEntity() })
+        }
+    }
+
+    suspend fun mergeCloudQueue(items: List<VideoItem>) {
+        if (items.isNotEmpty()) {
+            dao.upsertQueueAll(items.map { it.toQueueEntity() })
+        }
+    }
+
+    suspend fun mergeCloudHistory(items: List<VideoItem>) {
+        if (items.isNotEmpty()) {
+            dao.upsertHistoryAll(items.map { it.toHistoryEntity(it.addedAt) })
+        }
+    }
+
+    suspend fun mergeCloudNotes(items: List<TimestampNote>) {
+        if (items.isNotEmpty()) {
+            dao.upsertNotesAll(items.map { it.toEntity(System.currentTimeMillis()) })
+        }
+    }
 
     suspend fun addVideoToQueue(video: VideoItem): VideoItem {
         val stamped = video.copy(addedAt = System.currentTimeMillis())

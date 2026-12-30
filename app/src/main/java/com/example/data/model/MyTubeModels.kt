@@ -76,7 +76,7 @@ enum class TrendingCategory(
     ),
     MUSIC(
         label = "Âm nhạc",
-        browseParams = "4gINGgt5dG1hX2NoYXJ0cw%3D%3D",
+        browseParams = "4gINGgt5dG1hX2NoYXJ0cw==",
         fallbackQuery = "nhạc trẻ remix hot thịnh hành việt nam"
     ),
     NEWS(
@@ -86,7 +86,7 @@ enum class TrendingCategory(
     ),
     GAMING(
         label = "Trò chơi",
-        browseParams = "4gIcGhpnYW1pbmdfY29ycHVzX21vc3RfcG9wdWxhcg%3D%3D",
+        browseParams = "4gIcGhpnYW1pbmdfY29ycHVzX21vc3RfcG9wdWxhcg==",
         fallbackQuery = "game hot thịnh hành việt nam"
     ),
     SPORTS(
@@ -107,7 +107,8 @@ data class VideoItem(
     val title: String,
     val author: String,
     val thumbnail: String,
-    val addedAt: Long
+    val addedAt: Long,
+    val isShort: Boolean = false
 )
 
 data class TrendingVideo(
@@ -125,9 +126,23 @@ data class TrendingVideo(
         title = title,
         author = author,
         thumbnail = thumbnail,
-        addedAt = System.currentTimeMillis()
+        addedAt = System.currentTimeMillis(),
+        isShort = isShort
     )
 }
+
+data class SearchHistoryItem(
+    val query: String,
+    val thumbnailUrl: String? = null,
+    val searchedAt: Long = System.currentTimeMillis()
+)
+
+data class GoogleAccountInfo(
+    val uid: String,
+    val displayName: String,
+    val email: String? = null,
+    val photoUrl: String? = null
+)
 
 data class UserProfile(
     val displayName: String = "Trần Thành",
