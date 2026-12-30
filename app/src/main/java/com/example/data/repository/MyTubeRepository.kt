@@ -13,6 +13,9 @@ import com.example.data.model.DefaultCatalog
 import com.example.data.model.QualityId
 import com.example.data.model.ThemeId
 import com.example.data.model.TimestampNote
+import com.example.data.model.TrendingCategory
+import com.example.data.model.TrendingVideo
+import com.example.data.model.UserProfile
 import com.example.data.model.VideoItem
 import com.example.data.remote.YouTubeOEmbedClient
 import com.squareup.moshi.Moshi
@@ -47,6 +50,8 @@ class MyTubeRepository(
 
     val settingsFlow: Flow<AppSettings> = settingsDataStore.settingsFlow
 
+    val profileFlow: Flow<UserProfile> = settingsDataStore.profileFlow
+
     suspend fun seedInitialQueueIfNeeded() {
         val seeded = settingsDataStore.isInitialSeeded.first()
         if (!seeded && dao.getQueueCount() == 0) {
@@ -70,6 +75,12 @@ class MyTubeRepository(
 
     suspend fun searchVideos(query: String): List<VideoItem> =
         oEmbedClient.searchVideos(query)
+
+    suspend fun fetchTrendingFeed(category: TrendingCategory): List<TrendingVideo> =
+        oEmbedClient.fetchTrendingFeed(category)
+
+    suspend fun fetchShortsFeed(): List<TrendingVideo> =
+        oEmbedClient.fetchShortsFeed()
 
     suspend fun addVideoToQueue(video: VideoItem): VideoItem {
         val stamped = video.copy(addedAt = System.currentTimeMillis())
@@ -103,6 +114,8 @@ class MyTubeRepository(
     suspend fun setQuality(quality: QualityId) = settingsDataStore.setQuality(quality)
     suspend fun setUseNoCookie(enabled: Boolean) = settingsDataStore.setUseNoCookie(enabled)
     suspend fun setAutoSkipError(enabled: Boolean) = settingsDataStore.setAutoSkipError(enabled)
+    suspend fun updateProfile(displayName: String, handle: String, avatarUri: String?) =
+        settingsDataStore.updateProfile(displayName, handle, avatarUri)
 
     suspend fun exportBackupJson(
         queue: List<VideoItem>,

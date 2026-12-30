@@ -61,7 +61,44 @@ enum class RepeatMode {
 }
 
 enum class ActiveTab {
-    QUEUE, FAVORITES, HISTORY, NOTES
+    HOME, SHORTS, QUEUE, YOU
+}
+
+enum class TrendingCategory(
+    val label: String,
+    val browseParams: String?,
+    val fallbackQuery: String
+) {
+    ALL(
+        label = "Tất cả",
+        browseParams = null,
+        fallbackQuery = "thịnh hành việt nam mới nhất"
+    ),
+    MUSIC(
+        label = "Âm nhạc",
+        browseParams = "4gINGgt5dG1hX2NoYXJ0cw%3D%3D",
+        fallbackQuery = "nhạc trẻ remix hot thịnh hành việt nam"
+    ),
+    NEWS(
+        label = "Tin tức",
+        browseParams = null,
+        fallbackQuery = "tin tức thời sự việt nam mới nhất hôm nay"
+    ),
+    GAMING(
+        label = "Trò chơi",
+        browseParams = "4gIcGhpnYW1pbmdfY29ycHVzX21vc3RfcG9wdWxhcg%3D%3D",
+        fallbackQuery = "game hot thịnh hành việt nam"
+    ),
+    SPORTS(
+        label = "Thể thao",
+        browseParams = null,
+        fallbackQuery = "highlight bóng đá thể thao mới nhất"
+    ),
+    ENTERTAINMENT(
+        label = "Giải trí",
+        browseParams = null,
+        fallbackQuery = "giải trí show truyền hình hài việt nam mới nhất"
+    )
 }
 
 @JsonClass(generateAdapter = true)
@@ -71,6 +108,31 @@ data class VideoItem(
     val author: String,
     val thumbnail: String,
     val addedAt: Long
+)
+
+data class TrendingVideo(
+    val id: String,
+    val title: String,
+    val author: String,
+    val thumbnail: String,
+    val durationText: String = "",
+    val metaText: String = "",
+    val channelAvatarUrl: String? = null,
+    val isShort: Boolean = false
+) {
+    fun toVideoItem(): VideoItem = VideoItem(
+        id = id,
+        title = title,
+        author = author,
+        thumbnail = thumbnail,
+        addedAt = System.currentTimeMillis()
+    )
+}
+
+data class UserProfile(
+    val displayName: String = "Trần Thành",
+    val handle: String = "@mytube",
+    val avatarUri: String? = null
 )
 
 @JsonClass(generateAdapter = true)

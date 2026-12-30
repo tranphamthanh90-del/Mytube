@@ -40,26 +40,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
-import com.example.data.model.ActiveTab
 import com.example.data.model.TimestampNote
 import com.example.data.model.VideoItem
 import com.example.data.model.formatTime
 import com.example.ui.MyTubeUiState
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalMyTubePalette
-import com.example.ui.theme.RoseBright
 
 @Composable
-fun YouTubeFeedSection(
+fun QueueUpNextSection(
     state: MyTubeUiState,
     onSelectVideo: (VideoItem) -> Unit,
     onRemoveFromQueue: (String) -> Unit,
-    onToggleFavorite: (VideoItem) -> Unit,
-    onClearHistory: () -> Unit,
-    onNoteTextChange: (String) -> Unit,
-    onAddNote: () -> Unit,
-    onJumpToNote: (TimestampNote) -> Unit,
-    onDeleteNote: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalMyTubePalette.current
@@ -70,194 +62,143 @@ fun YouTubeFeedSection(
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Section Header Row
+        Text(
+            text = stringResource(R.string.section_up_next),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = palette.textPrimary
+        )
+
+        if (state.queue.isEmpty()) {
+            EmptyFeedHint(stringResource(R.string.empty_queue))
+        } else {
+            state.queue.forEach { item ->
+                val isActive = state.hasActivePlayback && state.currentVideo.id == item.id
+                YouTubeVideoFeedRow(
+                    item = item,
+                    isActive = isActive,
+                    onClick = { onSelectVideo(item) },
+                    onDelete = { onRemoveFromQueue(item.id) },
+                    deleteTint = palette.textMuted,
+                    testTag = "queue_item_${item.id}"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun TimestampNotesSection(
+    state: MyTubeUiState,
+    onNoteTextChange: (String) -> Unit,
+    onAddNote: () -> Unit,
+    onJumpToNote: (TimestampNote) -> Unit,
+    onDeleteNote: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalMyTubePalette.current
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val sectionTitle = when (state.activeTab) {
-                ActiveTab.QUEUE -> stringResource(R.string.section_up_next)
-                ActiveTab.FAVORITES -> stringResource(R.string.section_favorites_title)
-                ActiveTab.HISTORY -> stringResource(R.string.section_history_title)
-                ActiveTab.NOTES -> stringResource(R.string.section_notes_title)
-            }
-            Text(
-                text = sectionTitle,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = palette.textPrimary
+            MyTubeTextField(
+                value = state.noteText,
+                onValueChange = onNoteTextChange,
+                placeholder = stringResource(
+                    R.string.placeholder_note_at,
+                    formatTime(state.currentTime)
+                ),
+                imeAction = ImeAction.Done,
+                onImeAction = onAddNote,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("note_input")
             )
-
-            if (state.activeTab == ActiveTab.HISTORY && state.history.isNotEmpty()) {
-                TextButton(
-                    onClick = onClearHistory,
-                    modifier = Modifier.testTag("clear_history_button")
-                ) {
-                    Text(
-                        text = stringResource(R.string.action_clear_history),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = palette.accentText
-                    )
-                }
+            MyTubeAccentButton(
+                onClick = onAddNote,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                modifier = Modifier.testTag("pin_note_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.action_pin_note),
+                    style = MaterialTheme.typography.labelLarge
+                )
             }
         }
 
-        // Feed Body
-        when (state.activeTab) {
-            ActiveTab.QUEUE -> {
-                if (state.queue.isEmpty()) {
-                    EmptyFeedHint(stringResource(R.string.empty_queue))
-                } else {
-                    state.queue.forEach { item ->
-                        val isActive = state.currentVideo.id == item.id
-                        YouTubeVideoFeedRow(
-                            item = item,
-                            isActive = isActive,
-                            onClick = { onSelectVideo(item) },
-                            onDelete = { onRemoveFromQueue(item.id) },
-                            deleteTint = palette.textMuted,
-                            testTag = "queue_item_${item.id}"
-                        )
-                    }
-                }
-            }
-
-            ActiveTab.FAVORITES -> {
-                if (state.favorites.isEmpty()) {
-                    EmptyFeedHint(stringResource(R.string.empty_favorites))
-                } else {
-                    state.favorites.forEach { item ->
-                        val isActive = state.currentVideo.id == item.id
-                        YouTubeVideoFeedRow(
-                            item = item,
-                            isActive = isActive,
-                            onClick = { onSelectVideo(item) },
-                            onDelete = { onToggleFavorite(item) },
-                            deleteTint = RoseBright,
-                            testTag = "favorite_item_${item.id}"
-                        )
-                    }
-                }
-            }
-
-            ActiveTab.HISTORY -> {
-                if (state.history.isEmpty()) {
-                    EmptyFeedHint(stringResource(R.string.empty_history))
-                } else {
-                    state.history.forEach { item ->
-                        YouTubeVideoFeedRow(
-                            item = item,
-                            isActive = false,
-                            onClick = { onSelectVideo(item) },
-                            onDelete = null,
-                            deleteTint = palette.textMuted,
-                            testTag = "history_item_${item.id}"
-                        )
-                    }
-                }
-            }
-
-            ActiveTab.NOTES -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        if (state.notes.isEmpty()) {
+            EmptyFeedHint(stringResource(R.string.empty_notes))
+        } else {
+            state.notes.forEach { note ->
+                val shape = RoundedCornerShape(12.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(palette.cardBg.copy(alpha = 0.65f))
+                        .border(1.dp, palette.cardBorder, shape)
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 10.dp)
+                        .testTag("note_item_${note.id}")
                 ) {
-                    MyTubeTextField(
-                        value = state.noteText,
-                        onValueChange = onNoteTextChange,
-                        placeholder = stringResource(
-                            R.string.placeholder_note_at,
-                            formatTime(state.currentTime)
-                        ),
-                        imeAction = ImeAction.Done,
-                        onImeAction = onAddNote,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("note_input")
-                    )
-                    MyTubeAccentButton(
-                        onClick = onAddNote,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                        modifier = Modifier.testTag("pin_note_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = stringResource(R.string.action_pin_note),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                }
-
-                if (state.notes.isEmpty()) {
-                    EmptyFeedHint(stringResource(R.string.empty_notes))
-                } else {
-                    state.notes.forEach { note ->
-                        val shape = RoundedCornerShape(12.dp)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(shape)
-                                .background(palette.cardBg.copy(alpha = 0.65f))
-                                .border(1.dp, palette.cardBorder, shape)
-                                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 10.dp)
-                                .testTag("note_item_${note.id}")
+                        TextButton(
+                            onClick = { onJumpToNote(note) },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                            modifier = Modifier.testTag("note_jump_${note.id}")
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TextButton(
-                                    onClick = { onJumpToNote(note) },
-                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                                    modifier = Modifier.testTag("note_jump_${note.id}")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.AccessTime,
-                                        contentDescription = null,
-                                        tint = palette.accentText,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = formatTime(note.time),
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = palette.accentText
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onDeleteNote(note.id) },
-                                    modifier = Modifier.testTag("delete_note_${note.id}")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = stringResource(R.string.cd_delete),
-                                        tint = palette.textMuted,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = note.text,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.textPrimary,
-                                modifier = Modifier.padding(end = 8.dp)
+                            Icon(
+                                imageVector = Icons.Filled.AccessTime,
+                                contentDescription = null,
+                                tint = palette.accentText,
+                                modifier = Modifier.size(14.dp)
                             )
-                            Spacer(modifier = Modifier.height(2.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = note.videoTitle,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.textMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(end = 8.dp)
+                                text = formatTime(note.time),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = palette.accentText
+                            )
+                        }
+                        IconButton(
+                            onClick = { onDeleteNote(note.id) },
+                            modifier = Modifier.testTag("delete_note_${note.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.cd_delete),
+                                tint = palette.textMuted,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
+                    Text(
+                        text = note.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textPrimary,
+                        modifier = Modifier.padding(end = 8.dp)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = note.videoTitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(end = 8.dp)
+                    )
                 }
             }
         }
@@ -265,7 +206,7 @@ fun YouTubeFeedSection(
 }
 
 @Composable
-private fun YouTubeVideoFeedRow(
+fun YouTubeVideoFeedRow(
     item: VideoItem,
     isActive: Boolean,
     onClick: () -> Unit,
@@ -359,12 +300,12 @@ private fun YouTubeVideoFeedRow(
 }
 
 @Composable
-private fun EmptyFeedHint(message: String) {
+fun EmptyFeedHint(message: String) {
     val palette = LocalMyTubePalette.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 32.dp, horizontal = 16.dp),
+            .padding(vertical = 28.dp, horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(

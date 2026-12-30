@@ -8,6 +8,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.AppSettings
 import com.example.data.model.QualityId
 import com.example.data.model.ThemeId
+import com.example.data.model.UserProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -21,6 +22,9 @@ class SettingsDataStore(private val context: Context) {
         val USE_NO_COOKIE = booleanPreferencesKey("use_no_cookie")
         val AUTO_SKIP_ERROR = booleanPreferencesKey("auto_skip_error")
         val INITIAL_SEEDED = booleanPreferencesKey("initial_seeded")
+        val PROFILE_NAME = stringPreferencesKey("profile_name")
+        val PROFILE_HANDLE = stringPreferencesKey("profile_handle")
+        val PROFILE_AVATAR_URI = stringPreferencesKey("profile_avatar_uri")
     }
 
     val settingsFlow: Flow<AppSettings> = context.myTubeSettingsDataStore.data.map { prefs ->
@@ -29,6 +33,14 @@ class SettingsDataStore(private val context: Context) {
             quality = QualityId.fromKey(prefs[Keys.QUALITY_ID]),
             useNoCookie = prefs[Keys.USE_NO_COOKIE] ?: true,
             autoSkipError = prefs[Keys.AUTO_SKIP_ERROR] ?: true
+        )
+    }
+
+    val profileFlow: Flow<UserProfile> = context.myTubeSettingsDataStore.data.map { prefs ->
+        UserProfile(
+            displayName = prefs[Keys.PROFILE_NAME]?.takeIf { it.isNotBlank() } ?: "Trần Thành",
+            handle = prefs[Keys.PROFILE_HANDLE]?.takeIf { it.isNotBlank() } ?: "@mytube",
+            avatarUri = prefs[Keys.PROFILE_AVATAR_URI]?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -54,5 +66,20 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setAutoSkipError(enabled: Boolean) {
         context.myTubeSettingsDataStore.edit { it[Keys.AUTO_SKIP_ERROR] = enabled }
+    }
+
+    suspend fun updateProfile(displayName: String, handle: String, avatarUri: String?) {
+        context.myTubeSettingsDataStore.edit { prefs ->
+            prefs[Keys.PROFILE_NAME] = displayName.trim().ifEmpty { "Trần Thành" }
+            val normalizedHandle = handle.trim().let {
+                if (it.isEmpty()) "@mytube" else if (it.startsWith("@")) it else "@$it"
+            }
+            prefs[Keys.PROFILE_HANDLE] = normalizedHandle
+            if (avatarUri.isNullOrBlank()) {
+                prefs.remove(Keys.PROFILE_AVATAR_URI)
+            } else {
+                prefs[Keys.PROFILE_AVATAR_URI] = avatarUri
+            }
+        }
     }
 }

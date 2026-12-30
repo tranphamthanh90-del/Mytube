@@ -1,5 +1,7 @@
 package com.example.data.remote
 
+import com.example.data.model.TrendingCategory
+import com.example.data.model.TrendingVideo
 import com.example.data.model.VideoItem
 import com.squareup.moshi.Json
 import com.squareup.moshi.JsonClass
@@ -41,6 +43,19 @@ class YouTubeOEmbedClient(
     private val desktopUserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
+    private fun buildWebContext(): JSONObject = JSONObject().apply {
+        put(
+            "client",
+            JSONObject().apply {
+                put("clientName", "WEB")
+                put("clientVersion", "2.20250201.00.00")
+                put("hl", "vi")
+                put("gl", "VN")
+                put("utcOffsetMinutes", 420)
+            }
+        )
+    }
+
     suspend fun fetchMetadata(videoId: String): ResolvedVideoMeta = withContext(Dispatchers.IO) {
         val fallback = ResolvedVideoMeta(
             title = "Video YouTube ($videoId)",
@@ -67,6 +82,46 @@ class YouTubeOEmbedClient(
         }
     }
 
+    suspend fun fetchTrendingFeed(
+        category: TrendingCategory,
+        limit: Int = 24
+    ): List<TrendingVideo> = withContext(Dispatchers.IO) {
+        // Try official YouTube FEtrending browse feed first for ALL, MUSIC, GAMING
+        if (category == TrendingCategory.ALL || category.browseParams != null) {
+            val browseResults = fetchInnerTubeBrowse("FEtrending", category.browseParams, limit)
+            if (browseResults.isNotEmpty()) return@withContext browseResults
+        }
+
+        // Fallback & category-specific live InnerTube search (News, Sports, Entertainment, etc.)
+        val searchResults = searchTrendingViaInnerTube(category.fallbackQuery, limit = limit, shortsOnly = false)
+        if (searchResults.isNotEmpty()) return@withContext searchResults
+
+        // Final fallback: Desktop HTML search parser
+        searchViaDesktopHtml(category.fallbackQuery, limit).map {
+            TrendingVideo(
+                id = it.id,
+                title = it.title,
+                author = it.author,
+                thumbnail = it.thumbnail
+            )
+        }
+    }
+
+    suspend fun fetchShortsFeed(limit: Int = 20): List<TrendingVideo> = withContext(Dispatchers.IO) {
+        val shorts = searchTrendingViaInnerTube(
+            query = "#shorts thịnh hành việt nam",
+            limit = limit,
+            shortsOnly = true
+        )
+        if (shorts.isNotEmpty()) return@withContext shorts
+
+        searchTrendingViaInnerTube(
+            query = "youtube shorts việt nam hot",
+            limit = limit,
+            shortsOnly = true
+        )
+    }
+
     suspend fun searchVideos(query: String, limit: Int = 20): List<VideoItem> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext emptyList()
@@ -79,24 +134,89 @@ class YouTubeOEmbedClient(
         searchViaDesktopHtml(trimmed, limit)
     }
 
+    private fun fetchInnerTubeBrowse(
+        browseId: String,
+        params: String?,
+        limit: Int
+    ): List<TrendingVideo> {
+        return try {
+            val payload = JSONObject().apply {
+                put("context", buildWebContext())
+                put("browseId", browseId)
+                if (!params.isNullOrBlank()) {
+                    put("params", params)
+                }
+            }
+
+            val request = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false")
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .header("User-Agent", desktopUserAgent)
+                .header("Origin", "https://www.youtube.com")
+                .header("Referer", "https://www.youtube.com/feed/trending")
+                .header("Accept-Language", "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7")
+                .header("X-YouTube-Client-Name", "1")
+                .header("X-YouTube-Client-Version", "2.20250201.00.00")
+                .build()
+
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return emptyList()
+                val body = response.body?.string() ?: return emptyList()
+                val root = JSONObject(body)
+                val results = ArrayList<TrendingVideo>()
+                val seenIds = HashSet<String>()
+                collectTrendingRenderers(root, results, seenIds, limit, forceShort = false)
+                results
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun searchTrendingViaInnerTube(
+        query: String,
+        limit: Int,
+        shortsOnly: Boolean
+    ): List<TrendingVideo> {
+        return try {
+            val payload = JSONObject().apply {
+                put("context", buildWebContext())
+                put("query", query)
+                if (shortsOnly) {
+                    // YouTube search filter for short videos (<4 min)
+                    put("params", "EgIYAQ%3D%3D")
+                }
+            }
+
+            val request = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/search?prettyPrint=false")
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .header("User-Agent", desktopUserAgent)
+                .header("Origin", "https://www.youtube.com")
+                .header("Referer", "https://www.youtube.com/")
+                .header("Accept-Language", "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7")
+                .header("X-YouTube-Client-Name", "1")
+                .header("X-YouTube-Client-Version", "2.20250201.00.00")
+                .build()
+
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return emptyList()
+                val body = response.body?.string() ?: return emptyList()
+                val root = JSONObject(body)
+                val results = ArrayList<TrendingVideo>()
+                val seenIds = HashSet<String>()
+                collectTrendingRenderers(root, results, seenIds, limit, forceShort = shortsOnly)
+                results
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     private fun searchViaInnerTube(query: String, limit: Int): List<VideoItem> {
         return try {
             val payload = JSONObject().apply {
-                put(
-                    "context",
-                    JSONObject().apply {
-                        put(
-                            "client",
-                            JSONObject().apply {
-                                put("clientName", "WEB")
-                                put("clientVersion", "2.20250201.00.00")
-                                put("hl", "vi")
-                                put("gl", "VN")
-                                put("utcOffsetMinutes", 420)
-                            }
-                        )
-                    }
-                )
+                put("context", buildWebContext())
                 put("query", query)
             }
 
@@ -192,6 +312,142 @@ class YouTubeOEmbedClient(
             }
         }
         return null
+    }
+
+    private fun collectTrendingRenderers(
+        node: Any?,
+        out: MutableList<TrendingVideo>,
+        seenIds: MutableSet<String>,
+        limit: Int,
+        forceShort: Boolean
+    ) {
+        if (out.size >= limit || node == null) return
+        when (node) {
+            is JSONObject -> {
+                // 1. Standard / Trending Video renderers
+                val videoRenderer = node.optJSONObject("videoRenderer")
+                    ?: node.optJSONObject("videoWithContextRenderer")
+                    ?: node.optJSONObject("compactVideoRenderer")
+                if (videoRenderer != null) {
+                    val id = videoRenderer.optString("videoId", "")
+                    if (id.length == 11 && seenIds.add(id)) {
+                        val title = extractRunsText(videoRenderer.optJSONObject("title"))
+                            ?: extractRunsText(videoRenderer.optJSONObject("headline"))
+                            ?: "Video YouTube ($id)"
+                        val author = extractRunsText(videoRenderer.optJSONObject("ownerText"))
+                            ?: extractRunsText(videoRenderer.optJSONObject("shortBylineText"))
+                            ?: extractRunsText(videoRenderer.optJSONObject("longBylineText"))
+                            ?: "YouTube"
+                        val duration = extractRunsText(videoRenderer.optJSONObject("lengthText")) ?: ""
+                        val views = extractRunsText(videoRenderer.optJSONObject("shortViewCountText"))
+                            ?: extractRunsText(videoRenderer.optJSONObject("viewCountText"))
+                        val published = extractRunsText(videoRenderer.optJSONObject("publishedTimeText"))
+                        val meta = listOfNotNull(views, published).joinToString(" • ")
+
+                        val avatarUrl = extractChannelAvatar(videoRenderer)
+                        val navUrl = videoRenderer.optJSONObject("navigationEndpoint")
+                            ?.optJSONObject("commandMetadata")
+                            ?.optJSONObject("webCommandMetadata")
+                            ?.optString("url", "") ?: ""
+                        val isShort = forceShort || navUrl.contains("/shorts/") || title.contains("#shorts", ignoreCase = true)
+
+                        out.add(
+                            TrendingVideo(
+                                id = id,
+                                title = title,
+                                author = author,
+                                thumbnail = "https://i.ytimg.com/vi/$id/hqdefault.jpg",
+                                durationText = if (isShort && duration.isBlank()) "SHORTS" else duration,
+                                metaText = meta,
+                                channelAvatarUrl = avatarUrl,
+                                isShort = isShort
+                            )
+                        )
+                        if (out.size >= limit) return
+                    }
+                }
+
+                // 2. YouTube Shorts renderers (reelItemRenderer / shortsLockupViewModel)
+                val reelRenderer = node.optJSONObject("reelItemRenderer")
+                if (reelRenderer != null) {
+                    val id = reelRenderer.optString("videoId", "")
+                    if (id.length == 11 && seenIds.add(id)) {
+                        val title = extractRunsText(reelRenderer.optJSONObject("headline"))
+                            ?: "YouTube Shorts"
+                        val views = extractRunsText(reelRenderer.optJSONObject("viewCountText")) ?: ""
+                        out.add(
+                            TrendingVideo(
+                                id = id,
+                                title = title,
+                                author = "YouTube Shorts",
+                                thumbnail = "https://i.ytimg.com/vi/$id/hqdefault.jpg",
+                                durationText = "SHORTS",
+                                metaText = views,
+                                isShort = true
+                            )
+                        )
+                        if (out.size >= limit) return
+                    }
+                }
+
+                val shortsLockup = node.optJSONObject("shortsLockupViewModel")
+                if (shortsLockup != null) {
+                    val id = shortsLockup.optJSONObject("onTap")
+                        ?.optJSONObject("innertubeCommand")
+                        ?.optJSONObject("reelWatchEndpoint")
+                        ?.optString("videoId", "") ?: ""
+                    if (id.length == 11 && seenIds.add(id)) {
+                        val title = shortsLockup.optJSONObject("overlayMetadata")
+                            ?.optJSONObject("primaryText")
+                            ?.optString("content", "")
+                            ?.takeIf { it.isNotBlank() }
+                            ?: shortsLockup.optString("accessibilityText", "YouTube Shorts")
+                        val views = shortsLockup.optJSONObject("overlayMetadata")
+                            ?.optJSONObject("secondaryText")
+                            ?.optString("content", "") ?: ""
+                        out.add(
+                            TrendingVideo(
+                                id = id,
+                                title = title,
+                                author = "YouTube Shorts",
+                                thumbnail = "https://i.ytimg.com/vi/$id/hqdefault.jpg",
+                                durationText = "SHORTS",
+                                metaText = views,
+                                isShort = true
+                            )
+                        )
+                        if (out.size >= limit) return
+                    }
+                }
+
+                val keys = node.keys()
+                while (keys.hasNext() && out.size < limit) {
+                    val k = keys.next()
+                    collectTrendingRenderers(node.opt(k), out, seenIds, limit, forceShort)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    if (out.size >= limit) break
+                    collectTrendingRenderers(node.opt(i), out, seenIds, limit, forceShort)
+                }
+            }
+        }
+    }
+
+    private fun extractChannelAvatar(renderer: JSONObject): String? {
+        val supported = renderer.optJSONObject("channelThumbnailSupportedRenderers")
+            ?.optJSONObject("channelThumbnailWithLinkRenderer")
+            ?.optJSONObject("thumbnail")
+            ?.optJSONArray("thumbnails")
+        val url1 = supported?.optJSONObject(0)?.optString("url", "")
+        if (!url1.isNullOrBlank()) return url1
+
+        val direct = renderer.optJSONObject("channelThumbnail")
+            ?.optJSONArray("thumbnails")
+            ?.optJSONObject(0)
+            ?.optString("url", "")
+        return direct?.takeIf { it.isNotBlank() }
     }
 
     private fun collectVideoRenderers(

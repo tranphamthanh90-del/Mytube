@@ -12,6 +12,9 @@ import com.example.data.model.QualityId
 import com.example.data.model.RepeatMode
 import com.example.data.model.ThemeId
 import com.example.data.model.TimestampNote
+import com.example.data.model.TrendingCategory
+import com.example.data.model.TrendingVideo
+import com.example.data.model.UserProfile
 import com.example.data.model.VideoItem
 import com.example.data.model.extractYouTubeId
 import com.example.data.model.formatTime
@@ -30,12 +33,19 @@ import kotlinx.coroutines.launch
 
 data class MyTubeUiState(
     val settings: AppSettings = AppSettings(),
+    val userProfile: UserProfile = UserProfile(),
     val queue: List<VideoItem> = DefaultCatalog.initialVideos(),
     val favorites: List<VideoItem> = emptyList(),
     val history: List<VideoItem> = emptyList(),
     val notes: List<TimestampNote> = emptyList(),
+    val trendingCategory: TrendingCategory = TrendingCategory.ALL,
+    val trendingVideos: List<TrendingVideo> = emptyList(),
+    val isLoadingTrending: Boolean = false,
+    val shortsVideos: List<TrendingVideo> = emptyList(),
+    val isLoadingShorts: Boolean = false,
     val currentVideo: VideoItem = DefaultCatalog.initialVideos().first(),
-    val isPlayerMinimized: Boolean = false,
+    val hasActivePlayback: Boolean = false,
+    val isPlayerMinimized: Boolean = true,
     val isPlaying: Boolean = false,
     val isLiveStream: Boolean = false,
     val currentTime: Double = 0.0,
@@ -52,7 +62,7 @@ data class MyTubeUiState(
     val isSearching: Boolean = false,
     val activeSearchQuery: String? = null,
     val searchResults: List<VideoItem> = emptyList(),
-    val activeTab: ActiveTab = ActiveTab.QUEUE,
+    val activeTab: ActiveTab = ActiveTab.HOME,
     val showSettings: Boolean = false,
     val audioDimMode: Boolean = false,
     val loopA: Int? = null,
@@ -84,8 +94,11 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
     private var toastJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var autoSkipJob: Job? = null
+    private var trendingJob: Job? = null
+    private var shortsJob: Job? = null
     private var pendingSeekAfterLoad: Double? = null
     private var initializedSelection = false
+    private val trendingCache = mutableMapOf<TrendingCategory, List<TrendingVideo>>()
 
     init {
         viewModelScope.launch {
@@ -94,6 +107,11 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             repository.settingsFlow.collect { settings ->
                 _uiState.update { it.copy(settings = settings) }
+            }
+        }
+        viewModelScope.launch {
+            repository.profileFlow.collect { profile ->
+                _uiState.update { it.copy(userProfile = profile) }
             }
         }
         viewModelScope.launch {
@@ -123,6 +141,77 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
             repository.notesFlow.collect { notes ->
                 _uiState.update { it.copy(notes = notes) }
             }
+        }
+        loadTrending(TrendingCategory.ALL, forceRefresh = false)
+        loadShorts(forceRefresh = false)
+    }
+
+    fun loadTrending(category: TrendingCategory = _uiState.value.trendingCategory, forceRefresh: Boolean = false) {
+        val cached = trendingCache[category]
+        if (!forceRefresh && !cached.isNullOrEmpty()) {
+            _uiState.update {
+                it.copy(
+                    trendingCategory = category,
+                    trendingVideos = cached,
+                    isLoadingTrending = false
+                )
+            }
+            return
+        }
+        trendingJob?.cancel()
+        trendingJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    trendingCategory = category,
+                    isLoadingTrending = true
+                )
+            }
+            val list = repository.fetchTrendingFeed(category)
+            if (list.isNotEmpty()) {
+                trendingCache[category] = list
+            }
+            _uiState.update {
+                it.copy(
+                    trendingVideos = if (list.isNotEmpty()) list else cached.orEmpty(),
+                    isLoadingTrending = false
+                )
+            }
+        }
+    }
+
+    fun loadShorts(forceRefresh: Boolean = false) {
+        if (!forceRefresh && _uiState.value.shortsVideos.isNotEmpty()) return
+        shortsJob?.cancel()
+        shortsJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingShorts = true) }
+            val list = repository.fetchShortsFeed()
+            _uiState.update {
+                it.copy(
+                    shortsVideos = if (list.isNotEmpty()) list else it.shortsVideos,
+                    isLoadingShorts = false
+                )
+            }
+        }
+    }
+
+    fun playTrendingVideo(video: TrendingVideo) {
+        viewModelScope.launch {
+            val saved = repository.addVideoToQueue(video.toVideoItem())
+            selectVideo(saved)
+        }
+    }
+
+    fun addTrendingToQueue(video: TrendingVideo) {
+        viewModelScope.launch {
+            repository.addVideoToQueue(video.toVideoItem())
+            notify("Đã thêm vào hàng đợi phát")
+        }
+    }
+
+    fun updateProfile(displayName: String, handle: String, avatarUri: String?) {
+        viewModelScope.launch {
+            repository.updateProfile(displayName, handle, avatarUri)
+            notify("Đã cập nhật hồ sơ MyTube")
         }
     }
 
@@ -194,7 +283,12 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun expandPlayer() {
-        _uiState.update { it.copy(isPlayerMinimized = false) }
+        _uiState.update {
+            it.copy(
+                hasActivePlayback = true,
+                isPlayerMinimized = false
+            )
+        }
     }
 
     fun selectVideo(video: VideoItem, seekSeconds: Double? = null) {
@@ -203,6 +297,7 @@ class MyTubeViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             it.copy(
                 currentVideo = video,
+                hasActivePlayback = true,
                 isPlayerMinimized = false,
                 playerError = null,
                 isLiveStream = false,
